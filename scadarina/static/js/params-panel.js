@@ -194,7 +194,7 @@ function buildControl(param) {
 
   // string
   const isNumber = (raw) => !isNaN(parseFloat(raw)) && isFinite(raw);
-  return [textControl(param.value, (raw) => (isNumber(raw) ? parseFloat(raw) : raw), param)];
+  return [textControl(param.value, (raw) => (!param.quoted && isNumber(raw) ? parseFloat(raw) : raw), param)];
 }
 
 function buildItem(param) {

@@ -99,3 +99,46 @@ test('valueEdit replaces only the value', () => {
   assert.equal(apply(code, valueEdit(code, one(code), '25')), '// size\nsize = 25; // [1:50]\ncube(size);\n');
   assert.equal(valueEdit(code, one(code), '10'), null);
 });
+
+test('a quoted value stays text exactly as written', () => {
+  const p = one('part_no = "0042"; // [text]');
+  assert.deepEqual(pick(p, 'type', 'value', 'quoted'), { type: 'string', value: '0042', quoted: true });
+  assert.equal(formatValue(p, '0007'), '"0007"');
+  assert.equal(formatValue(one('label = "box 1";'), '42'), '"42"');
+});
+
+test('an unquoted [text] value is shown as written', () => {
+  const p = one('d = 42.0; // [text]');
+  assert.deepEqual(pick(p, 'type', 'value', 'quoted'), { type: 'string', value: '42.0', quoted: false });
+  assert.equal(formatValue(p, '43.5'), '43.5');
+  assert.equal(formatValue(p, 'abc'), '"abc"');
+});
+
+test('only top-level assignments are parameters', () => {
+  const code = 'width = 4;\nmodule box() {\n    depth = 3;\n    cube(width);\n}\nheight = 2;\n';
+  assert.deepEqual(flat(code).map((p) => p.name), ['width', 'height']);
+});
+
+test('braces inside strings and comments do not nest', () => {
+  assert.deepEqual(flat('a = "{"; // {\n/* { */\nb = 2;\n').map((p) => p.name), ['a', 'b']);
+});
+
+test('a quoted value may contain ; and //', () => {
+  const code = 'label = "a;b // c"; // note';
+  const p = one(code);
+  assert.deepEqual(pick(p, 'value', 'label'), { value: 'a;b // c', label: 'note' });
+  assert.equal(apply(code, valueEdit(code, p, '"z"')), 'label = "z"; // note');
+});
+
+test('a change goes to the parameter line, not to a same-named line above it', () => {
+  const code = 'module a() {\n    size = 1;\n}\nsize = 10;\n';
+  const p = one(code);
+  assert.equal(p.line, 4);
+  assert.equal(apply(code, valueEdit(code, p, '20')), 'module a() {\n    size = 1;\n}\nsize = 20;\n');
+});
+
+test('a change still finds its parameter after lines were added above it', () => {
+  const before = 'size = 10;\n';
+  const after = '// new first line\nsize = 10;\n';
+  assert.equal(apply(after, valueEdit(after, one(before), '20')), '// new first line\nsize = 20;\n');
+});
