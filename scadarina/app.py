@@ -43,9 +43,13 @@ def serve_svg(filename):
     )
 
 def get_safe_path(rel_path):
-    rel_path = rel_path.strip().lstrip('/\\')
-    full_path = os.path.abspath(os.path.join(MODELS_DIR, rel_path))
-    if not full_path.startswith(os.path.abspath(MODELS_DIR)):
+    """Returns the absolute path for a path inside the models folder, or raises ValueError."""
+    rel_path = rel_path.strip().replace('\\', '/').lstrip('/')
+    root = os.path.abspath(MODELS_DIR)
+    full_path = os.path.abspath(os.path.join(root, rel_path))
+    # The folder itself or something below it. A plain prefix check would also
+    # accept a sibling such as /app/models_backup.
+    if full_path != root and not full_path.startswith(root + os.sep):
         raise ValueError("Invalid path")
     return full_path
 

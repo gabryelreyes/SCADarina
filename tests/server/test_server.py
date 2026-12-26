@@ -93,5 +93,28 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(json.loads(body)['error'], 'Invalid path')
 
 
+class PathTests(unittest.TestCase):
+    def setUp(self):
+        # A folder next to the models folder whose name starts the same way.
+        in_container('mkdir -p /app/models_evil')
+
+    def exists(self, path):
+        return in_container(f'test -e {path} && echo yes || echo no').strip() == 'yes'
+
+    def test_sibling_folder_is_refused(self):
+        status, _, body = post_json('/api/models', {'filename': '../models_evil/x.scad', 'code': 'x'})
+        self.assertNotEqual(status, 200)
+        self.assertEqual(json.loads(body)['error'], 'Invalid path')
+        self.assertFalse(self.exists('/app/models_evil/x.scad'))
+
+    def test_backslash_escape_is_refused(self):
+        status, _, _ = post_json('/api/models', {'filename': '..\\x.scad', 'code': 'x'})
+        self.assertNotEqual(status, 200)
+        self.assertFalse(self.exists('/app/x.scad'))
+
+    def test_listing_a_sibling_folder_is_refused(self):
+        self.assertNotEqual(request('GET', '/api/models?path=../models_evil')[0], 200)
+
+
 if __name__ == '__main__':
     unittest.main()
