@@ -6,6 +6,7 @@ import {
   indentWithTab,
   indentUnit,
   setDiagnostics,
+  forEachDiagnostic,
   lintGutter
 } from 'codemirror';
 import { openscad } from './scad-language.js';
@@ -81,12 +82,32 @@ function createState(doc) {
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           if (!applyingParamEdit) editedByHand = true;
+          dropEditedDiagnostics(update);
           notifyCodeChange();
         }
         if (update.focusChanged && !update.view.hasFocus) handleEditorBlur();
       })
     ]
   });
+}
+
+// A marker describes a line as OpenSCAD last saw it. Once that line is edited the
+// marker is out of date and goes; markers on other lines stay until the next render.
+function dropEditedDiagnostics(update) {
+  const { state } = update;
+  const edited = new Set();
+  update.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    const last = state.doc.lineAt(toB).number;
+    for (let line = state.doc.lineAt(fromB).number; line <= last; line++) edited.add(line);
+  });
+
+  const kept = [];
+  let dropped = false;
+  forEachDiagnostic(state, (diagnostic, from, to) => {
+    if (edited.has(state.doc.lineAt(from).number)) dropped = true;
+    else kept.push({ ...diagnostic, from, to });
+  });
+  if (dropped) update.view.dispatch(setDiagnostics(state, kept));
 }
 
 function notifyCodeChange() {

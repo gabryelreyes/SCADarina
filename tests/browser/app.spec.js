@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { getCode, gotoApp, openCodeEditor, typeAtEnd, waitForStatus } from './helpers.js';
+import { getCode, gotoApp, openCode, openCodeEditor, typeAtEnd, waitForStatus } from './helpers.js';
 
 test('the page loads and the default model previews', async ({ page }) => {
   await gotoApp(page);
@@ -30,4 +30,20 @@ test('typing marks the file modified and Ctrl+S saves it', async ({ page }) => {
   await page.keyboard.press('Control+Shift+s');
   await waitForStatus(page, /Saved <i>markup<i>\.scad/, 15_000);
   await expect(page.locator('#status i')).toHaveCount(0);
+});
+
+test('an error gets a marker that clears when its line is edited', async ({ page }) => {
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await openCode(page, 'broken.scad', 'cube(10);\ntranslate([1,2,3]) {\n  sphere(r=5\n}\n'); // OpenSCAD reports line 4
+  await waitForStatus(page, /^Error/);
+  const markers = page.locator('.cm-lint-marker-error');
+  await expect(markers).toHaveCount(1);
+
+  await typeAtEnd(page, ' '); // lands on the empty line 5: the marked line 4 is untouched
+  await expect(markers).toHaveCount(1);
+
+  await page.keyboard.press('ArrowUp'); // now on the marked line
+  await page.keyboard.type(' ');
+  await expect(markers).toHaveCount(0);
 });
