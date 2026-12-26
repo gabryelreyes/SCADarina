@@ -1280,3 +1280,37 @@ input[type="file"] {
   opacity: 0.85;
   font-style: italic;
 }
+
+/* Offer to restore unsaved code found in the browser */
+#draft-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  background: #2a2317;
+  border-bottom: 1px solid #f09c2a;
+  color: #e6e6e6;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+#draft-bar[hidden] {
+  display: none;
+}
+
+#draft-bar-text {
+  flex: 1 1 200px;
+}
+
+#draft-bar-actions {
+  display: flex;
+  gap: 6px;
+}
+
+#draft-bar button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+}

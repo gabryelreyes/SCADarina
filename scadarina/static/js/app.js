@@ -17,8 +17,11 @@ import {
   onCodeChange,
   markCodeSaved,
   isCodeModified,
-  hasUnsavedEdits
+  hasUnsavedEdits,
+  setCodePanelOpen
 } from './editor.js';
+
+import { readDraft, writeDraft, clearDraft } from './draft.js';
 
 import {
   initParamsPanel,
@@ -566,6 +569,69 @@ window.addEventListener('keydown', (e) => {
 // Unsaved changes: mark them next to the file name, and ask before the page is left
 // with code typed into the editor that was never saved.
 onCodeChange(updateModifiedMarker);
+
+// Draft: while typed code is unsaved, a copy is kept in the browser. A draft found
+// when the page loads is offered, never restored silently; until the user has
+// answered, that stored draft is not replaced by new edits.
+const DRAFT_DELAY_MS = 1000;
+const draftBar = document.getElementById('draft-bar');
+const draftBarText = document.getElementById('draft-bar-text');
+let offeredDraft = readDraft(); // read before anything below can clear it
+let draftTimer = null;
+
+function updateDraft() {
+  if (offeredDraft) return;
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (!hasUnsavedEdits()) {
+    clearDraft();
+    return;
+  }
+  draftTimer = setTimeout(() => {
+    draftTimer = null;
+    if (offeredDraft || !hasUnsavedEdits()) return;
+    writeDraft({ code: getCode(), path: editorFilePath, name: fileTitle.textContent });
+  }, DRAFT_DELAY_MS);
+}
+onCodeChange(updateDraft);
+
+function showDraftOffer() {
+  if (!offeredDraft) return;
+  const when = new Date(offeredDraft.savedAt).toLocaleString();
+  draftBarText.textContent = `Unsaved draft of ${offeredDraft.name} from ${when}. `
+    + 'New edits are not kept as a draft until you choose.';
+  draftBar.hidden = false;
+  setCodePanelOpen(true);
+}
+
+function closeDraftOffer() {
+  offeredDraft = null;
+  draftBar.hidden = true;
+  onResize();
+}
+
+document.getElementById('draftRestoreBtn').addEventListener('click', () => {
+  const draft = offeredDraft;
+  if (!draft || !confirmDiscardEdits(`the draft of ${draft.name}`)) return;
+  closeDraftOffer();
+  setStlMode(false);
+  setCode(draft.code, { unsaved: true });
+  // The draft belongs to the file it was typed in: Save writes there again.
+  editorFilePath = draft.path;
+  setActiveServerFile(draft.path);
+  loadedFileName = draft.path ? draft.name.replace(/\.[^/.]+$/, '') : 'model';
+  fileTitle.textContent = draft.name;
+  updateModifiedMarker();
+  isFullRenderAvailable = false;
+  refreshParameters();
+  triggerRun(true);
+});
+
+document.getElementById('draftDiscardBtn').addEventListener('click', () => {
+  closeDraftOffer();
+  clearDraft();
+  updateDraft(); // edits typed while the offer was open are kept from now on
+});
 window.addEventListener('beforeunload', (e) => {
   if (!hasUnsavedEdits()) return;
   e.preventDefault();
@@ -779,6 +845,7 @@ function initTooltips() {
 window.addEventListener('pagehide', () => cancelRender());
 
 // Initial bootstrap
+showDraftOffer();
 loadServerModels();
 refreshParameters();
 triggerRun(true);

@@ -72,3 +72,31 @@ test('the parameter panel follows typing without leaving the editor', async ({ p
   // The group that was open is still open, the new one starts closed.
   await expect(page.locator('#controls-container details[open] summary')).toHaveText(['Size']);
 });
+
+test('a draft is offered after a reload and can be restored', async ({ page }) => {
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await typeAtEnd(page, '\n// keep me');
+  await page.waitForTimeout(1500); // the draft is written 1 s after the last change
+
+  page.once('dialog', (dialog) => dialog.accept()); // leave-page warning, if the browser shows one
+  await page.reload();
+  await page.waitForSelector('.cm-editor', { state: 'attached' });
+  await expect(page.locator('#draft-bar')).toBeVisible();
+  await expect(page.locator('#draft-bar')).toContainText('Unsaved draft of standard');
+  await expect(page.locator('.cm-content')).toBeVisible(); // the code editor opened with the offer
+  expect(await getCode(page)).not.toContain('// keep me'); // nothing is restored silently
+
+  // Edits made while the offer is open do not replace the stored draft.
+  await typeAtEnd(page, '\n// typed while the offer is open');
+  await page.waitForTimeout(1500);
+  const stored = await page.evaluate(() => localStorage.getItem('scadarina_draft'));
+  expect(stored).toContain('// keep me');
+  expect(stored).not.toContain('typed while');
+
+  page.once('dialog', (dialog) => dialog.accept()); // give up the edits typed just now
+  await page.click('#draftRestoreBtn');
+  expect(await getCode(page)).toContain('// keep me');
+  await expect(page.locator('#draft-bar')).toBeHidden();
+  await expect(page.locator('#file-title')).toHaveClass(/modified/);
+});

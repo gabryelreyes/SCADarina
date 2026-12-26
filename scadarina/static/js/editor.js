@@ -150,17 +150,7 @@ export function initEditor(elements, callbacks) {
   });
   savedDoc = view.state.doc;
 
-  toggleCodeBtn.addEventListener('click', () => {
-    sidebarRight.classList.toggle('open');
-    const isOpen = sidebarRight.classList.contains('open');
-    if (!isOpen) {
-      sidebarRight.style.width = '';
-    }
-    toggleCodeBtn.textContent = isOpen ? 'hide code' : 'show code';
-    if (onResizeCb) {
-      setTimeout(onResizeCb, 160);
-    }
-  });
+  toggleCodeBtn.addEventListener('click', () => setCodePanelOpen(!isCodePanelOpen()));
 
   // Resizing for editor (sidebar-right)
   let isResizingRight = false;
@@ -198,12 +188,32 @@ export function getCode() {
   return view.state.doc.toString();
 }
 
+export function isCodePanelOpen() {
+  return sidebarRight.classList.contains('open');
+}
+
+// Shows or hides the code editor panel.
+export function setCodePanelOpen(open) {
+  if (open === isCodePanelOpen()) return;
+  sidebarRight.classList.toggle('open', open);
+  if (!open) sidebarRight.style.width = '';
+  toggleCodeBtn.textContent = open ? 'hide code' : 'show code';
+  if (onResizeCb) setTimeout(onResizeCb, 160);
+}
+
 // Loads new content as a fresh document: undo history and error markers start over.
-export function setCode(newCode) {
+// With `unsaved` the content counts as typed and not saved yet (a restored draft).
+export function setCode(newCode, { unsaved = false } = {}) {
   clearTimeout(idleTimer);
   idleTimer = null;
   view.setState(createState(newCode));
-  markCodeSaved();
+  if (!unsaved) {
+    markCodeSaved();
+    return;
+  }
+  savedDoc = null;
+  editedByHand = true;
+  notifyCodeChange();
 }
 
 // Calls `listener` whenever the code or its saved state changes.
@@ -220,7 +230,8 @@ export function markCodeSaved() {
 
 // True when the code differs from the version last loaded or saved.
 export function isCodeModified() {
-  return !!view && !view.state.doc.eq(savedDoc);
+  // savedDoc is null for a restored draft: no saved version is known for it.
+  return !!view && (savedDoc === null || !view.state.doc.eq(savedDoc));
 }
 
 // True when that difference includes edits typed into the editor. Values changed
