@@ -48,6 +48,7 @@ import {
 } from './enginelog.js';
 
 import { initMenuBar } from './menus.js';
+import { loadSetting, saveSetting } from './storage.js';
 import { initHelp, showHelp } from './help.js';
 
 // DOM elements
@@ -90,22 +91,6 @@ const STORAGE_KEY_ENGINE = 'scadarina_engine';
 const STORAGE_KEY_COPY_STL = 'scadarina_copy_stl';
 const STORAGE_KEY_VIEW_PARAMETERS = 'scadarina_view_parameters';
 const STORAGE_KEY_VIEW_CODE = 'scadarina_view_code';
-
-function loadSetting(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch (e) {
-    return null;
-  }
-}
-
-function saveSetting(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch (e) {
-    // not remembered, nothing else to do
-  }
-}
 
 let selectedEngine = loadSetting(STORAGE_KEY_ENGINE) === 'nightly' ? 'nightly' : 'stable';
 let copyStlToModels = loadSetting(STORAGE_KEY_COPY_STL) === '1';

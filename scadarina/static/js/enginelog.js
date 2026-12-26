@@ -1,5 +1,7 @@
 // Collapsible panel under the viewport showing what OpenSCAD printed during the last render.
 
+import { loadSetting, saveSetting } from './storage.js';
+
 const STORAGE_KEY_LOG_OPEN = 'scadarina_log_open';
 const STORAGE_KEY_LOG_HEIGHT = 'scadarina_log_height';
 const MIN_HEIGHT = 80;
@@ -20,7 +22,7 @@ function maxHeight() {
 function setOpen(open) {
   panel.classList.toggle('open', open);
   header.setAttribute('aria-expanded', open ? 'true' : 'false');
-  localStorage.setItem(STORAGE_KEY_LOG_OPEN, open ? '1' : '0');
+  saveSetting(STORAGE_KEY_LOG_OPEN, open ? '1' : '0');
   if (onResizeCb) onResizeCb();
 }
 
@@ -125,12 +127,12 @@ export function initEngineLog(elements, callbacks = {}) {
   resizer = elements.resizer;
   onResizeCb = callbacks.onResize || null;
 
-  const savedHeight = parseInt(localStorage.getItem(STORAGE_KEY_LOG_HEIGHT), 10);
+  const savedHeight = parseInt(loadSetting(STORAGE_KEY_LOG_HEIGHT), 10);
   if (savedHeight >= MIN_HEIGHT) {
     panel.style.setProperty('--engine-log-height', `${Math.min(savedHeight, maxHeight())}px`);
   }
   // Closed unless the user left it open: the header alone already reports errors and warnings.
-  setOpen(localStorage.getItem(STORAGE_KEY_LOG_OPEN) === '1');
+  setOpen(loadSetting(STORAGE_KEY_LOG_OPEN) === '1');
 
   header.addEventListener('click', () => setOpen(!panel.classList.contains('open')));
   header.addEventListener('keydown', (e) => {
@@ -162,7 +164,7 @@ export function initEngineLog(elements, callbacks = {}) {
     resizer.classList.remove('resizing');
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
-    localStorage.setItem(STORAGE_KEY_LOG_HEIGHT, String(Math.round(panel.getBoundingClientRect().height)));
+    saveSetting(STORAGE_KEY_LOG_HEIGHT, String(Math.round(panel.getBoundingClientRect().height)));
   });
 }
 

@@ -23,6 +23,21 @@ test('the page loads and the default model previews', async ({ page }) => {
   expect(await getCode(page)).toContain('chamfer_val = 0.8;');
 });
 
+test('the page works when the browser blocks storage', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('storage is blocked', 'SecurityError');
+      }
+    });
+  });
+  await gotoApp(page);
+  await expect(page.locator('.menu-title')).toHaveCount(4);
+  await expect(page.locator('#controls-container .param-item').first()).toBeVisible();
+  await menu(page, 'view', 'view-engine-log'); // would store its state
+  await expect(page.locator('#engine-log')).toHaveClass(/open/);
+});
+
 test('typing marks the file modified and Ctrl+S saves it', async ({ page }) => {
   await gotoApp(page);
   await openCodeEditor(page);
