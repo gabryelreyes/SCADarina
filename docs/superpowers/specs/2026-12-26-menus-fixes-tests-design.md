@@ -66,6 +66,10 @@ of the upstream project who follow `UNRAID_INSTALL.md`).
 - Other sessions may be working in parallel worktrees: keep each commit to one
   topic so rebasing stays easy.
 - Menus must work by touch (open on click, not hover).
+- The fork (`gabryelreyes/SCADarina`) is meant to go back to the original
+  project (`CameraRick/SCADarina`) as pull requests eventually. Links, the
+  README and the changelog are therefore written for the original project, and
+  each commit should make sense by itself to a reviewer there.
 - The menu bar must stay reachable when the parameters panel is hidden, since
   View is the only way to bring that panel back.
 
@@ -132,7 +136,8 @@ Rules:
 - **Preview** (button and entry) does what Ctrl+Enter does today.
 - **Help -> Shortcuts** and **Parameter syntax** open a simple dialog. They
   replace the "shortcuts" hint in the editor header. **About** shows the app
-  version (`APP_VERSION` in `app.py`) and links to the project.
+  version (`APP_VERSION` in `app.py`) and links to the original project,
+  `https://github.com/CameraRick/SCADarina`.
 - The bar spans the full window width so it stays visible whichever panels are
   hidden. The panels and the viewport start below it. *(The design author's
   call; the user has not seen this as a picture.)*
@@ -231,20 +236,24 @@ Update the feature list and add: the menus, the editor (highlighting,
 completion, shortcuts), save / save as and the draft, the engine log, how
 parameters are written (short, pointing to the template), how to run the tests,
 and a note that the image build now includes a Node stage. Add the changes to
-the changelog as an unreleased section; the version number stays `1.2`.
+the changelog as an unreleased section; the version number stays `1.2`. The
+README keeps the original project's voice and links (see Constraints).
 
 ## Order of work
 
 Each step leaves the checks passing.
 
 1. Test scaffolding: `tests/run.sh`, server checks for behaviour that already
-   works, the GitHub Actions workflow.
+   works, the GitHub Actions workflow. Push the branch to `origin` (the fork)
+   and watch the workflow run pass. The user approved pushing this branch for
+   that purpose. If no run starts, Actions is probably switched off for the
+   fork: stop and ask the user to enable it, do not work around it.
 2. Server fixes, each with its check.
 3. Parameter reading split out, parameter checks, then the two parameter fixes.
 4. Editor fixes: status text, stale markers, library errors, live parameters, draft.
 5. Menu bar, template, Stop render, preview button; the old bars go.
 6. Browser checks.
-7. README.
+7. README. Push again and confirm the final workflow run passes.
 
 ## Left to the builder
 
