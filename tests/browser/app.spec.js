@@ -32,7 +32,7 @@ test('the page works when the browser blocks storage', async ({ page }) => {
     });
   });
   await gotoApp(page);
-  await expect(page.locator('.menu-title')).toHaveCount(4);
+  await expect(page.locator('.menu-title')).toHaveCount(5);
   await expect(page.locator('#controls-container .param-item').first()).toBeVisible();
   await menu(page, 'view', 'view-engine-log'); // would store its state
   await expect(page.locator('#engine-log')).toHaveClass(/open/);
@@ -207,6 +207,11 @@ test('library files can be browsed and read, but not changed', async ({ page }) 
   await expect(page.locator('#peek-view .cm-content')).not.toContainText('zzz');
   expect(await getCode(page)).toBe(model);
   await expect(page.locator('#file-title')).not.toHaveClass(/modified/);
+  // Editing commands wait until the model's code is back on screen.
+  await page.click('[data-menu="edit"]');
+  await expect(page.locator('[data-item="edit-format"]')).toBeDisabled();
+  await expect(page.locator('[data-item="edit-undo"]')).toBeDisabled();
+  await page.keyboard.press('Escape');
 
   // Parameters and rendering keep acting on the model.
   const teeth = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^teeth$/ }) });
@@ -231,4 +236,52 @@ test('library files can be browsed and read, but not changed', async ({ page }) 
   await openCode(page, 'other.scad', 'cube(3);\n');
   await expect(page.locator('#peek-bar')).toBeHidden();
   await expect(page.locator('#editor .cm-content')).toContainText('cube(3);');
+});
+
+test('Edit menu: format code, undo and redo', async ({ page }) => {
+  const ugly = 'width=20;// [10:40]\nmodule box(w){\ncube([w,w,5],center=true);\n}\nbox(width);\n';
+  const tidy = 'width = 20; // [10:40]\nmodule box(w) {\n  cube([w, w, 5], center = true);\n}\nbox(width);\n';
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await openCode(page, 'ugly.scad', ugly);
+  await waitForStatus(page, /PREVIEW ONLY/);
+
+  await menu(page, 'edit', 'edit-format');
+  await waitForStatus(page, /code formatted/);
+  expect(await getCode(page)).toBe(tidy);
+  await expect(page.locator('#file-title')).toHaveClass(/modified/);
+  // The parameter panel still writes to the right place.
+  const width = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^width$/ }) });
+  await width.locator('input[type=number]').fill('30');
+  expect(await getCode(page)).toBe(tidy.replace('width = 20;', 'width = 30;'));
+
+  // Formatting is one step to undo, like the value before it.
+  await menu(page, 'edit', 'edit-undo');
+  expect(await getCode(page)).toBe(tidy);
+  await menu(page, 'edit', 'edit-undo');
+  expect(await getCode(page)).toBe(ugly);
+  await menu(page, 'edit', 'edit-redo');
+  expect(await getCode(page)).toBe(tidy);
+
+  // The shortcut does the same; formatted code is left alone.
+  await page.keyboard.press('Shift+Alt+F');
+  await waitForStatus(page, /already formatted/);
+  expect(await getCode(page)).toBe(tidy);
+
+  // Code the formatter cannot read is not touched, and the line is named.
+  await typeAtEnd(page, 'cube(1;\n');
+  const broken = await getCode(page);
+  await page.keyboard.press('Shift+Alt+F');
+  await waitForStatus(page, /not formatted/);
+  await expect(page.locator('#status')).toContainText('line 6');
+  expect(await getCode(page)).toBe(broken);
+
+  // New lines are indented the way the formatted code is: by two blanks.
+  await page.focus('.cm-content');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('x');
+  expect(await getCode(page)).toContain('module box(w) {\n  x\n  cube(');
 });

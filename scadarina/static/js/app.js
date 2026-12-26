@@ -21,8 +21,14 @@ import {
   isCodePanelOpen,
   setCodePanelOpen,
   showPeek,
-  closePeek
+  closePeek,
+  isPeekOpen,
+  getCursor,
+  applyFormatEdit,
+  undoEdit,
+  redoEdit
 } from './editor.js';
+import { formatEdit } from './scad-format.js';
 
 import { readDraft, writeDraft, clearDraft } from './draft.js';
 
@@ -405,6 +411,42 @@ async function openLibraryFile(relPath, displayFilename) {
   }
 }
 
+// Format code: the server returns the code with tidy spacing and indentation (it
+// refuses code it cannot read); the editor takes it over as one step to undo.
+let isFormatting = false;
+async function formatCode() {
+  if (isFormatting || isStlMode) return;
+  if (isPeekOpen()) {
+    setStatus('not formatted: close the library file first, formatting works on your model.', true);
+    return;
+  }
+  const code = getCode();
+  isFormatting = true;
+  setStatus('formatting...', false, true);
+  try {
+    const res = await fetch('/api/format', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
+    if (getCode() !== code) throw new Error('the code was changed in the meantime');
+    const edit = formatEdit(code, data.code, getCursor());
+    if (!edit) {
+      setStatus('code is already formatted.');
+      return;
+    }
+    applyFormatEdit(edit);
+    refreshParameters();
+    setStatus('code formatted.');
+  } catch (err) {
+    setStatus(`not formatted: ${err.message}`, true);
+  } finally {
+    isFormatting = false;
+  }
+}
+
 // Downloads the model as STL; a preview is rendered in full quality first.
 async function exportStl() {
   if (isStlMode) {
@@ -575,8 +617,15 @@ fileInput.addEventListener('change', (e) => {
 
 // Keyboard shortcuts, active wherever the focus is:
 // Ctrl/Cmd+S save, Ctrl/Cmd+Shift+S save as, Ctrl/Cmd+Enter preview,
-// Ctrl/Cmd+Shift+Enter full render.
+// Ctrl/Cmd+Shift+Enter full render, Shift+Alt+F format code.
 window.addEventListener('keydown', (e) => {
+  // Shift+Alt+F formats the code. The key is read by position: Alt changes the letter on a Mac.
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyF') {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) formatCode();
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const key = (e.key || '').toLowerCase();
   const isSave = key === 's';
@@ -802,6 +851,7 @@ initModels(
 
 // Menu bar
 const codeOnly = () => !isStlMode; // these entries need code in the editor, not a mesh file
+const modelCodeShown = () => !isStlMode && !isPeekOpen(); // ... and not a library file shown over it
 
 function chooseEngine(engine) {
   selectedEngine = engine;
@@ -829,6 +879,16 @@ menuBar = initMenuBar(document.getElementById('menu-bar'), [
           saveSetting(STORAGE_KEY_COPY_STL, copyStlToModels ? '1' : '0');
         }
       }
+    ]
+  },
+  {
+    id: 'edit',
+    label: 'Edit',
+    items: [
+      { type: 'item', id: 'edit-undo', label: 'Undo', shortcut: 'Ctrl+Z', enabled: modelCodeShown, action: undoEdit },
+      { type: 'item', id: 'edit-redo', label: 'Redo', shortcut: 'Ctrl+Y', enabled: modelCodeShown, action: redoEdit },
+      { type: 'separator' },
+      { type: 'item', id: 'edit-format', label: 'Format code', shortcut: 'Shift+Alt+F', enabled: modelCodeShown, action: formatCode }
     ]
   },
   {

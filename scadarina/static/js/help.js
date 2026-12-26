@@ -11,6 +11,7 @@ const SHORTCUTS = [
   ['Ctrl+F', 'find and replace'],
   ['Ctrl+Space', 'suggestions'],
   ['Ctrl+Z / Ctrl+Y', 'undo / redo'],
+  ['Shift+Alt+F', 'format code'],
   ['Tab / Shift+Tab', 'indent / unindent'],
   ['Esc, then Tab', 'leave the editor']
 ];
