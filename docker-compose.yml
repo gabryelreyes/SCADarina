@@ -11,6 +11,9 @@ services:
     volumes:
       - ./scadarina/models:/app/models
       - ./scadarina/libraries:/root/.local/share/OpenSCAD/libraries
+    environment:
+      # seconds a single render may take before it is stopped; 0 = no limit
+      - RENDER_TIMEOUT=300
     labels:
       net.unraid.docker.icon: "https://raw.githubusercontent.com/CameraRick/SCADarina/refs/heads/main/img/logo/png/scadarina_512.png"
 

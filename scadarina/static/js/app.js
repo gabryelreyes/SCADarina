@@ -33,6 +33,7 @@ import {
   initEngineLog,
   markEngineLogRunning,
   markEngineLogUnavailable,
+  markEngineLogCancelled,
   loadEngineLog
 } from './enginelog.js';
 
@@ -119,7 +120,10 @@ let loadedFileName = 'model';
 let editorFilePath = null; // file in /models that the code in the editor belongs to, if any
 let isSaving = false;
 let isFullRenderAvailable = false;
-let isBusy = false;
+// Identifies this tab to the server, so that it can stop this tab's render when a newer
+// one replaces it. (Not crypto.randomUUID: that needs HTTPS, and this is served over http.)
+const RENDER_CLIENT_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+let activeRender = null; // the render in flight: { body, controller, promise }
 let isStlMode = false;
 let latestStlBlob = null;
 let statusTimeout = null;
@@ -148,6 +152,7 @@ export function setStatus(text, isError = false, persistent = false) {
 
 export function setStlMode(enabled, fileFormat = '3D') {
   isStlMode = enabled;
+  if (enabled) cancelRender(); // a mesh file is shown now: a render still on its way must not replace it
   renderBtn.disabled = enabled;
   saveServerBtn.disabled = enabled;
   saveAsServerBtn.disabled = enabled;
@@ -178,26 +183,59 @@ function showDiagnostics(renderedCode, diagnostics) {
   setEditorDiagnostics(Array.isArray(diagnostics) ? diagnostics : []);
 }
 
-export async function triggerRun(isPreview = false) {
-  if (isBusy || isStlMode) return false;
-  isBusy = true;
+// Stops the render in flight, here and on the server.
+function cancelRender(notifyServer = true) {
+  if (!activeRender) return;
+  activeRender.controller.abort();
+  activeRender = null;
+  markEngineLogCancelled();
+  if (notifyServer) {
+    // sendBeacon is still delivered while the page is being closed or reloaded.
+    navigator.sendBeacon(`/render/cancel?client=${encodeURIComponent(RENDER_CLIENT_ID)}`);
+  }
+}
+
+// Renders the code in the editor. Only the latest request counts: a render still in
+// flight is cancelled, unless it is for exactly the same input, in which case this
+// call waits for that one instead of starting over.
+export function triggerRun(isPreview = false) {
+  if (isStlMode) return Promise.resolve(false);
+  const code = getCode();
+  const body = JSON.stringify({
+    code: code,
+    params: getCurrentParameters(),
+    preview: isPreview,
+    engine: selectedEngine || 'stable',
+    client: RENDER_CLIENT_ID
+  });
+
+  if (activeRender) {
+    if (activeRender.body === body) return activeRender.promise;
+    // The server stops the old OpenSCAD process when the new request arrives.
+    cancelRender(false);
+  }
+
+  const run = { body, controller: new AbortController(), promise: null };
+  activeRender = run;
+  run.promise = runRender(run, code, isPreview);
+  return run.promise;
+}
+
+async function runRender(run, code, isPreview) {
+  const isCurrent = () => activeRender === run;
   setStatus(isPreview ? 'generating preview...' : 'rendering full model...', false, true);
   markEngineLogRunning(isPreview);
-  const code = getCode();
   let logRequested = false;
 
   try {
-    const chosenEngine = selectedEngine || 'stable';
     const res = await fetch('/render', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code: code,
-        params: getCurrentParameters(),
-        preview: isPreview,
-        engine: chosenEngine
-      })
+      body: run.body,
+      signal: run.controller.signal
     });
+
+    if (!isCurrent()) return false;
 
     // The engine output is fetched on the side; the render result does not wait for it.
     logRequested = true;
@@ -205,6 +243,7 @@ export async function triggerRun(isPreview = false) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({ error: 'Unknown server error' }));
+      if (!isCurrent()) return false;
       showDiagnostics(code, errData.diagnostics);
       throw new Error(errData.error || 'Server error');
     }
@@ -215,10 +254,13 @@ export async function triggerRun(isPreview = false) {
     } catch (e) {
       warnings = [];
     }
-    showDiagnostics(code, warnings);
 
-    latestStlBlob = await res.blob();
-    const buffer = await latestStlBlob.arrayBuffer();
+    const stlBlob = await res.blob();
+    const buffer = await stlBlob.arrayBuffer();
+    if (!isCurrent()) return false;
+
+    showDiagnostics(code, warnings);
+    latestStlBlob = stlBlob;
     const geometry = loader.parse(buffer);
     displayGeometry(geometry, isPreview);
 
@@ -228,13 +270,15 @@ export async function triggerRun(isPreview = false) {
     } else {
       setStatus('render completed.', false, false);
     }
-    isBusy = false;
     return true;
   } catch (err) {
+    // A cancelled render stays silent: whatever replaced it owns the status line.
+    if (!isCurrent()) return false;
     if (!logRequested) markEngineLogUnavailable();
     setStatus('Error: ' + err.message, true, true);
-    isBusy = false;
     return false;
+  } finally {
+    if (isCurrent()) activeRender = null;
   }
 }
 
@@ -708,6 +752,9 @@ function initTooltips() {
     }
   }, true);
 }
+
+// A render still running when the page is closed or reloaded is of no use to anyone.
+window.addEventListener('pagehide', () => cancelRender());
 
 // Initial bootstrap
 loadServerModels();

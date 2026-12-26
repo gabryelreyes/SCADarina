@@ -1,5 +1,6 @@
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -284,12 +285,54 @@ def render_log(task_id):
         return jsonify({'error': 'Log not found'}), 404
     return jsonify(entry)
 
+# Seconds a single OpenSCAD run may take before it is killed; 0 or less disables the limit.
+try:
+    RENDER_TIMEOUT = float(os.environ.get("RENDER_TIMEOUT", "300"))
+except ValueError:
+    RENDER_TIMEOUT = 300.0
+
+# The render each client (browser tab) has running. A tab only ever wants its latest
+# request, so a new render, or an explicit cancel, kills the one before it.
+active_renders = {}
+active_renders_lock = threading.Lock()
+
+def kill_render(proc):
+    """Kill OpenSCAD and anything it started: it runs in a process group of its own.
+
+    A child that outlives it (the engine may be a wrapper script or an AppImage) would
+    keep running and hold the output pipes open, so the request would not return.
+    """
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+def supersede_render(client_id, replacement=None):
+    """Kill the client's running render and register `replacement` in its place."""
+    if not client_id:
+        return
+    with active_renders_lock:
+        previous = active_renders.pop(client_id, None)
+        if replacement is not None:
+            active_renders[client_id] = replacement
+        if previous is not None:
+            previous['superseded'] = True
+            kill_render(previous['proc'])
+
+@app.route('/render/cancel', methods=['POST'])
+def cancel_render():
+    supersede_render(request.args.get('client', '').strip()[:64])
+    return '', 204
+
 @app.route('/render', methods=['POST'])
 def render_scad():
     data = request.get_json() or {}
     code = data.get('code', '')
     params = data.get('params', {})
     is_preview = data.get('preview', False)
+    client_id = str(data.get('client') or '').strip()[:64]
 
     if not code:
         return jsonify({'error': 'No code provided'}), 400
@@ -317,14 +360,36 @@ def render_scad():
         ])
 
     started = time.monotonic()
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    render = {'proc': proc, 'superseded': False}
+    supersede_render(client_id, render)
+
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(timeout=RENDER_TIMEOUT if RENDER_TIMEOUT > 0 else None)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_render(proc)
+        stdout, stderr = proc.communicate()
+    finally:
+        with active_renders_lock:
+            if active_renders.get(client_id) is render:
+                del active_renders[client_id]
+        if os.path.exists(scad_path):
+            os.remove(scad_path)
     seconds = time.monotonic() - started
 
-    if os.path.exists(scad_path):
-        os.remove(scad_path)
+    # A killed run can leave a partial STL behind.
+    if (timed_out or render['superseded']) and os.path.exists(stl_path):
+        os.remove(stl_path)
+
+    if render['superseded']:
+        # The client has already moved on to a newer render: no log is kept for this one.
+        return jsonify({'error': 'Render cancelled', 'superseded': True}), 409
 
     stl_generated = os.path.exists(stl_path) and os.path.getsize(stl_path) > 0
-    diagnostics = parse_diagnostics(result.stderr, os.path.basename(scad_path))
+    diagnostics = parse_diagnostics(stderr, os.path.basename(scad_path))
 
     # The temporary file names mean nothing to the user: show them as model.scad / model.stl.
     # OpenSCAD prints them bare, absolute or relative (../tmp/...), so the whole path goes.
@@ -333,19 +398,32 @@ def render_scad():
             text = re.sub(r'[^\s\'"]*' + re.escape(os.path.basename(path)), name, text)
         return text
 
-    output = '\n'.join(part.strip('\n') for part in (result.stdout, result.stderr) if part.strip())
+    timeout_msg = f'Render timed out after {RENDER_TIMEOUT:g} s and was stopped.'
+    log_parts = [stdout, stderr]
+    if timed_out:
+        log_parts.append(f'ERROR: {timeout_msg}')
+    output = '\n'.join(part.strip('\n') for part in log_parts if part.strip())
     store_render_log(task_id, {
         'command': readable(' '.join(cmd)),
         'engine': os.path.basename(cmd[0]),
         'preview': bool(is_preview),
-        'exitCode': result.returncode,
+        'exitCode': proc.returncode,
         'seconds': round(seconds, 2),
         'success': stl_generated,
         'log': clip_log(readable(output)),
     })
 
+    if timed_out:
+        response = jsonify({
+            'error': f'{timeout_msg} Try the nightly engine or a simpler model, or raise RENDER_TIMEOUT.',
+            'diagnostics': diagnostics,
+            'timeout': True
+        })
+        response.headers['X-Scad-Log-Id'] = task_id
+        return response, 504
+
     if not stl_generated:
-        err_msg = result.stderr.strip() or result.stdout.strip() or 'OpenSCAD failed to generate STL'
+        err_msg = stderr.strip() or stdout.strip() or 'OpenSCAD failed to generate STL'
         response = jsonify({'error': err_msg, 'diagnostics': diagnostics})
         response.headers['X-Scad-Log-Id'] = task_id
         return response, 500

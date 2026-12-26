@@ -62,6 +62,8 @@ docker compose up -d --build
 
 Access the WebUI at `http://<your-ip>:5343`.
 
+A render that takes longer than `RENDER_TIMEOUT` seconds (default `300`, set in the [docker compose](docker-compose.yml); `0` disables the limit) is stopped. Starting a new render also stops the one that is still running for that browser tab.
+
 ---
 
 ## unRAID Installation
