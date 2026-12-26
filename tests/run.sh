@@ -28,8 +28,12 @@ for layer in "${layers[@]}"; do
 done
 
 MODELS=""
+LIBRARIES=""
 cleanup() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  if [ -n "$LIBRARIES" ] && [ -d "$LIBRARIES" ]; then
+    rm -rf "$LIBRARIES"
+  fi
   if [ -n "$MODELS" ] && [ -d "$MODELS" ]; then
     # The app runs as root inside the container, so the folder is emptied from a container too.
     docker run --rm --entrypoint sh -v "$MODELS":/m "$IMAGE" -c 'rm -rf /m/..?* /m/.[!.]* /m/*' >/dev/null 2>&1 || true
@@ -50,10 +54,19 @@ start_app() {
   docker run --rm --entrypoint sh -v "$MODELS":/m "$IMAGE" -c \
     'echo "cube(1);" > /m/rooted.scad && ln -s /etc/passwd /m/outside-link'
 
+  # The fixture libraries, plus entries the library browser must not show or follow.
+  LIBRARIES="$(mktemp -d "${TMPDIR:-/tmp}/scadarina-test-libraries.XXXXXX")"
+  cp -r "$ROOT/tests/fixtures/libraries/." "$LIBRARIES/"
+  mkdir "$LIBRARIES/.hidden"
+  echo "cube(1);" > "$LIBRARIES/.hidden/secret.scad"
+  ln -s /etc/passwd "$LIBRARIES/outside-link.scad"
+  ln -s /etc "$LIBRARIES/outside-folder"
+  chmod -R a+rX "$LIBRARIES"
+
   echo "== starting $CONTAINER on port $PORT"
   docker run -d --name "$CONTAINER" -p "127.0.0.1:$PORT:5000" \
     -v "$MODELS":/app/models \
-    -v "$ROOT/tests/fixtures/libraries":/root/.local/share/OpenSCAD/libraries:ro \
+    -v "$LIBRARIES":/root/.local/share/OpenSCAD/libraries:ro \
     "$IMAGE" >/dev/null
 
   for _ in $(seq 1 60); do
