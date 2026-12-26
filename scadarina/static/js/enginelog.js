@@ -181,6 +181,13 @@ export async function loadEngineLog(logId) {
   }
 }
 
+// For a render that was stopped before it answered; the previous output stays visible.
+export function markEngineLogCancelled() {
+  if (!panel) return;
+  requestSeq += 1;
+  setSummary([{ text: 'render cancelled', className: 'log-dim' }]);
+}
+
 // For a render that never reached the engine (e.g. the server could not be contacted).
 export function markEngineLogUnavailable() {
   if (!panel) return;
