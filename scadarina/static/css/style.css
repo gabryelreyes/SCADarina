@@ -1027,6 +1027,12 @@ input[type="checkbox"]:checked::after {
   cursor: help;
 }
 
+/* dot after the file name while the code has unsaved changes */
+#file-title.modified::after {
+  content: ' \25CF';
+  color: #f09c2a;
+}
+
 button,
 label.btn {
   -webkit-appearance: none;
