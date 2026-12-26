@@ -13,3 +13,6 @@ scadarina/editor-build/codemirror.bundle.js
 tests/browser/node_modules/
 tests/browser/test-results/
 tests/browser/playwright-report/
+
+# Python cache files
+__pycache__/
