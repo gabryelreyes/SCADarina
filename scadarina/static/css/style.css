@@ -1272,3 +1272,11 @@ input[type="file"] {
   flex: 1.2;
   width: auto;
 }
+
+/* Second line of a status message */
+.status-detail {
+  display: block;
+  font-size: 11px;
+  opacity: 0.85;
+  font-style: italic;
+}

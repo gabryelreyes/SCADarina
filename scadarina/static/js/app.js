@@ -132,7 +132,10 @@ let isStlMode = false;
 let latestStlBlob = null;
 let statusTimeout = null;
 
-export function setStatus(text, isError = false, persistent = false) {
+// Shows a message in the status box. `text` and `detail` are shown as plain text,
+// never as markup: they can carry file names and OpenSCAD output.
+// `detail` is an optional second, smaller line.
+export function setStatus(text, isError = false, persistent = false, detail = '') {
   const el = document.getElementById('status');
   if (statusTimeout) {
     clearTimeout(statusTimeout);
@@ -142,7 +145,13 @@ export function setStatus(text, isError = false, persistent = false) {
     el.style.display = 'none';
     return;
   }
-  el.innerHTML = text;
+  el.textContent = text;
+  if (detail) {
+    const detailEl = document.createElement('span');
+    detailEl.className = 'status-detail';
+    detailEl.textContent = detail;
+    el.append(detailEl);
+  }
   el.style.color = isError ? '#ff3b30' : '#ffffff';
   el.style.borderTopColor = isError ? '#ff3b30' : '#f09c2a';
   el.style.display = 'block';
@@ -270,7 +279,7 @@ async function runRender(run, code, isPreview) {
 
     isFullRenderAvailable = !isPreview;
     if (isPreview) {
-      setStatus('PREVIEW ONLY<br><span style="font-size:11px; opacity:0.85; font-style:italic;">click `full render` for final quality</span>', false, true);
+      setStatus('PREVIEW ONLY', false, true, 'click `full render` for final quality');
     } else {
       setStatus('render completed.', false, false);
     }

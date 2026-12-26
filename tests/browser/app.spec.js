@@ -24,4 +24,10 @@ test('typing marks the file modified and Ctrl+S saves it', async ({ page }) => {
   await waitForStatus(page, /Saved browser-save\.scad/);
   await expect(page.locator('#file-title')).not.toHaveClass(/modified/);
   await expect(page.locator('#file-title')).toHaveText('browser-save.scad');
+
+  // A name that looks like markup is shown as the text it is.
+  page.once('dialog', (dialog) => dialog.accept('<i>markup<i>'));
+  await page.keyboard.press('Control+Shift+s');
+  await waitForStatus(page, /Saved <i>markup<i>\.scad/, 15_000);
+  await expect(page.locator('#status i')).toHaveCount(0);
 });
