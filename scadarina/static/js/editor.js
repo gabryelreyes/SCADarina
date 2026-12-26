@@ -1,9 +1,13 @@
 import {
   EditorView,
   EditorState,
+  Compartment,
   basicSetup,
   keymap,
   indentWithTab,
+  undo,
+  redo,
+  isolateHistory,
   indentUnit,
   setDiagnostics,
   forEachDiagnostic,
@@ -79,13 +83,16 @@ function detectIndentUnit(text) {
   return ' '.repeat(smallest >= 2 && smallest <= 8 ? smallest : 4);
 }
 
+// The indent unit can change while a document is open: formatting re-indents it.
+const indentSetting = new Compartment();
+
 function createState(doc) {
   return EditorState.create({
     doc,
     extensions: [
       basicSetup,
       keymap.of([indentWithTab]),
-      indentUnit.of(detectIndentUnit(doc)),
+      indentSetting.of(indentUnit.of(detectIndentUnit(doc))),
       EditorState.tabSize.of(4),
       openscad(),
       lintGutter(),
@@ -320,6 +327,33 @@ export function setEditorDiagnostics(items) {
   });
   diagnostics.sort((a, b) => a.from - b.from);
   view.dispatch(setDiagnostics(view.state, diagnostics));
+}
+
+export function getCursor() {
+  return view.state.selection.main.head;
+}
+
+// Applies a change computed by scad-format.js: the whole re-formatting is one step
+// to undo, on its own, and the cursor goes where the edit says.
+export function applyFormatEdit(edit) {
+  view.dispatch({
+    changes: { from: edit.from, to: edit.to, insert: edit.insert },
+    selection: { anchor: edit.cursor },
+    annotations: isolateHistory.of('full'),
+    scrollIntoView: true
+  });
+  // New lines follow the indentation the code has now.
+  view.dispatch({
+    effects: indentSetting.reconfigure(indentUnit.of(detectIndentUnit(view.state.doc.toString())))
+  });
+}
+
+export function undoEdit() {
+  undo(view);
+}
+
+export function redoEdit() {
+  redo(view);
 }
 
 // Applies a change computed by scad-params.js (a value set through the parameter

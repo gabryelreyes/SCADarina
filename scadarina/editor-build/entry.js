@@ -1,9 +1,9 @@
 // Everything the app imports from 'codemirror' (see static/js/editor.js and
 // static/js/scad-language.js). Add an export here before using a new API.
 export { EditorView, basicSetup } from 'codemirror';
-export { EditorState, Prec } from '@codemirror/state';
+export { EditorState, Prec, Compartment } from '@codemirror/state';
 export { keymap } from '@codemirror/view';
-export { indentWithTab } from '@codemirror/commands';
+export { indentWithTab, undo, redo, isolateHistory } from '@codemirror/commands';
 export {
   StreamLanguage,
   HighlightStyle,
