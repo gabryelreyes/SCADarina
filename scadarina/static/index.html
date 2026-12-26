@@ -51,18 +51,24 @@
 			<div id="models-resizer" title="drag to resize"></div>
 
 			<div id="models-panel">
+				<div id="browser-switch" role="group" aria-label="folder shown below">
+					<button id="browserModelsBtn" type="button" aria-pressed="true"
+						title="your models: open, save, rename and delete">models</button>
+					<button id="browserLibrariesBtn" type="button" aria-pressed="false"
+						title="the libraries OpenSCAD can include: look only">libraries</button>
+				</div>
 				<div class="header-bar">
 					<span id="modelsCurrentPath"
 						style="text-transform: none; display: flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">/models</span>
 					<div style="display: flex; align-items: center; gap: 4px;">
-						<label class="file-action-btn" title="upload files directly into this server directory"
+						<label id="modelsUploadBtn" class="file-action-btn write-action" title="upload files directly into this server directory"
 							style="cursor: pointer; margin: 0;">
 							<span class="btn-icon"
 								style="-webkit-mask-image: url(/svg/upload.svg); mask-image: url(/svg/upload.svg);"></span>
 							<input type="file" id="modelsFolderUploadInput" accept=".scad,.stl,.obj,.3mf"
 								style="display: none;">
 						</label>
-						<button id="newFolderBtn" class="file-action-btn" title="create a new directory here">
+						<button id="newFolderBtn" class="file-action-btn write-action" title="create a new directory here">
 							<span class="btn-icon"
 								style="-webkit-mask-image: url(/svg/newfolder.svg); mask-image: url(/svg/newfolder.svg);"></span>
 						</button>
@@ -90,8 +96,14 @@
 				<button id="draftDiscardBtn" type="button">discard</button>
 			</span>
 		</div>
+		<div id="peek-bar" hidden>
+			<span id="peek-bar-text"></span>
+			<button id="peekCloseBtn" type="button" title="close the library file and show your model's code again">back to my model</button>
+		</div>
 		<div id="editor-container">
 			<div id="editor"></div>
+			<!-- a library file, shown read-only over the model's code -->
+			<div id="peek-view" hidden></div>
 			<!-- model shown on first load; app.js hands it to the editor -->
 			<textarea id="default-code" hidden>// teeth count
 teeth = 69; // [10:1:300]

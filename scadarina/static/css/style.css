@@ -558,6 +558,44 @@ input[type="checkbox"]:checked::after {
   flex-shrink: 0;
 }
 
+/* Which folder the file panel shows: the models or the (read-only) libraries */
+#browser-switch {
+  display: flex;
+  background: #1e1e1e;
+  border-bottom: 1px solid #282828;
+}
+
+#browser-switch button {
+  flex: 1;
+  height: 24px;
+  padding: 0 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  color: #888888;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+#browser-switch button:hover {
+  color: #d4d4d4;
+  background: #252525;
+}
+
+#browser-switch button[aria-pressed="true"] {
+  color: #ffffff;
+  border-bottom-color: #f09c2a;
+}
+
+#models-panel.read-only .write-action {
+  display: none;
+}
+
 #models-list {
   flex: 1;
   overflow-y: auto;
@@ -1223,6 +1261,52 @@ input[type="file"] {
 }
 
 /* Offer to restore unsaved code found in the browser */
+/* Library file shown read-only in place of the model's code */
+#peek-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  background: #17222a;
+  border-bottom: 1px solid #4a90c2;
+  color: #e6e6e6;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+#peek-bar[hidden] {
+  display: none;
+}
+
+#peek-bar-text {
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+}
+
+#peek-bar button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#peek-view {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#peek-view .cm-editor {
+  height: 100%;
+}
+
+#peek-view[hidden],
+#editor-container.peeking > #editor {
+  display: none;
+}
+
 #draft-bar {
   display: flex;
   flex-wrap: wrap;

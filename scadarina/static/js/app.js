@@ -19,7 +19,9 @@ import {
   isCodeModified,
   hasUnsavedEdits,
   isCodePanelOpen,
-  setCodePanelOpen
+  setCodePanelOpen,
+  showPeek,
+  closePeek
 } from './editor.js';
 
 import { readDraft, writeDraft, clearDraft } from './draft.js';
@@ -34,6 +36,7 @@ import {
 import {
   initModels,
   loadServerModels,
+  setActiveLibraryFile,
   setActiveServerFile
 } from './models.js';
 
@@ -142,6 +145,7 @@ export function setStatus(text, isError = false, persistent = false, detail = ''
 
 export function setStlMode(enabled, fileFormat = '3D') {
   isStlMode = enabled;
+  closePeek(); // a file is being opened: show it, not a library file still on screen
   if (enabled) cancelRender(); // a mesh file is shown now: a render still on its way must not replace it
   previewBtn.disabled = enabled;
   renderBtn.disabled = enabled;
@@ -384,6 +388,20 @@ async function openServerModel(relPath, displayFilename) {
     await triggerRun(true);
   } catch (err) {
     setStatus('Error: ' + err.message, true);
+  }
+}
+
+// Shows a library file read-only in the code panel. The model stays loaded:
+// its code, unsaved edits, parameters and the viewport are not touched.
+async function openLibraryFile(relPath, displayFilename) {
+  try {
+    const res = await fetch(`/api/libraries/file?path=${encodeURIComponent(relPath)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'the file could not be read');
+    showPeek(`Library file, read-only: ${relPath}`, data.content);
+    setActiveLibraryFile(relPath);
+  } catch (err) {
+    setStatus(`Could not open ${displayFilename}: ${err.message}`, true);
   }
 }
 
@@ -673,10 +691,15 @@ initEditor(
     editor,
     initialCode: defaultCode ? defaultCode.value : '',
     sidebarRight,
-    sidebarRightResizer
+    sidebarRightResizer,
+    peekView: document.getElementById('peek-view'),
+    peekBar: document.getElementById('peek-bar'),
+    peekBarText: document.getElementById('peek-bar-text'),
+    peekCloseBtn: document.getElementById('peekCloseBtn')
   },
   {
     onResize: onResize,
+    onPeekClose: () => setActiveLibraryFile(null),
     onCodeBlur: () => {
       if (isStlMode) return;
       isFullRenderAvailable = false;
@@ -766,11 +789,14 @@ initModels(
     newFolderBtn,
     modelsFolderUploadInput,
     resizer,
-    sidebarLeft
+    sidebarLeft,
+    browserModelsBtn: document.getElementById('browserModelsBtn'),
+    browserLibrariesBtn: document.getElementById('browserLibrariesBtn')
   },
   {
     setStatus,
-    onOpenModel: openServerModel
+    onOpenModel: openServerModel,
+    onOpenLibraryFile: openLibraryFile
   }
 );
 
