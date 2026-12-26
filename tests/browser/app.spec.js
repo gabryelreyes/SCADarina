@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { getCode, gotoApp, openCode, openCodeEditor, typeAtEnd, waitForStatus } from './helpers.js';
+import { getCode, gotoApp, menu, openCode, openCodeEditor, typeAtEnd, waitForStatus } from './helpers.js';
 
 test('the page loads and the default model previews', async ({ page }) => {
   await gotoApp(page);
@@ -56,23 +56,6 @@ test('an error gets a marker that clears when its line is edited', async ({ page
   await expect(page.locator('.cm-tooltip-lint')).toContainText('brokenlib/broken.scad line 3');
 });
 
-test('the parameter panel follows typing without leaving the editor', async ({ page }) => {
-  await gotoApp(page);
-  await openCodeEditor(page);
-  await openCode(page, 'live.scad', '/* [Size] */\n// size\nsize = 10;\ncube(size);\n');
-  const items = page.locator('#controls-container .param-item');
-  await expect(items).toHaveCount(1);
-  await page.click('#controls-container summary'); // open the group
-
-  await page.focus('.cm-content');
-  await page.keyboard.press('Control+End');
-  await page.keyboard.type('/* [Extra] */\nheight = 5;\n');
-  await expect(items).toHaveCount(2);
-  await expect(page.locator('.cm-content')).toBeFocused();
-  // The group that was open is still open, the new one starts closed.
-  await expect(page.locator('#controls-container details[open] summary')).toHaveText(['Size']);
-});
-
 test('a draft is offered after a reload and can be restored', async ({ page }) => {
   await gotoApp(page);
   await openCodeEditor(page);
@@ -99,4 +82,58 @@ test('a draft is offered after a reload and can be restored', async ({ page }) =
   expect(await getCode(page)).toContain('// keep me');
   await expect(page.locator('#draft-bar')).toBeHidden();
   await expect(page.locator('#file-title')).toHaveClass(/modified/);
+});
+
+test('File -> New from template fills the parameter panel, which follows typing', async ({ page }) => {
+  await gotoApp(page);
+  await menu(page, 'file', 'file-new-template');
+  await expect(page.locator('#file-title')).toHaveText('template');
+  const items = page.locator('#controls-container .param-item');
+  await expect(page.locator('#controls-container details')).toHaveCount(5);
+  await expect(items).toHaveCount(14);
+  await page.locator('#controls-container summary').nth(1).click(); // open "Dimensions"
+
+  // The panel follows the code while it is typed, without leaving the editor.
+  await openCodeEditor(page);
+  await page.focus('.cm-content');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('extra = 1;\n');
+  await expect(items).toHaveCount(15);
+  await expect(page.locator('.cm-content')).toBeFocused();
+  await expect(page.locator('#controls-container details[open] summary')).toHaveText(['Dimensions']);
+
+  // The template has no name yet: Save asks for one.
+  page.once('dialog', (dialog) => dialog.accept('from-template'));
+  await page.keyboard.press('Control+s');
+  await waitForStatus(page, /Saved from-template\.scad/);
+});
+
+test('Render and View menus: engine choice, full render, stop, hidden panel', async ({ page }) => {
+  await gotoApp(page);
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-stop"]')).toBeDisabled(); // nothing is rendering
+  await expect(page.locator('[data-item="render-engine-stable"]')).toHaveAttribute('aria-checked', 'true');
+  await page.click('[data-item="render-engine-nightly"]');
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-engine-nightly"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-item:visible')).toHaveCount(0);
+
+  await page.click('#renderBtn');
+  await waitForStatus(page, /render completed/);
+  await expect(page.locator('#engine-log-summary')).toContainText('nightly');
+
+  // The menu bar stays reachable with the parameters panel hidden; choices survive a reload.
+  await menu(page, 'view', 'view-parameters');
+  await expect(page.locator('#sidebar-left')).toHaveClass(/collapsed/);
+  await page.reload();
+  await page.waitForSelector('.cm-editor', { state: 'attached' });
+  await expect(page.locator('#sidebar-left')).toHaveClass(/collapsed/);
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-engine-nightly"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await page.click('[data-menu="view"]');
+  await expect(page.locator('[data-item="view-parameters"]')).toHaveAttribute('aria-checked', 'false');
+  await page.click('[data-item="view-parameters"]');
+  await expect(page.locator('#sidebar-left')).not.toHaveClass(/collapsed/);
 });

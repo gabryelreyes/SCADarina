@@ -12,9 +12,17 @@ export async function gotoApp(page) {
   await waitForStatus(page, /PREVIEW ONLY/);
 }
 
+// Chooses an entry of the menu bar.
+export async function menu(page, menuId, itemId) {
+  await page.click(`[data-menu="${menuId}"]`);
+  await page.click(`[data-item="${itemId}"]`);
+}
+
 export async function openCodeEditor(page) {
-  const isOpen = await page.locator('#sidebar-right').evaluate((el) => el.classList.contains('open'));
-  if (!isOpen) await page.click('#toggleCodeBtn');
+  await page.click('[data-menu="view"]');
+  const entry = page.locator('[data-item="view-code"]');
+  if ((await entry.getAttribute('aria-checked')) === 'false') await entry.click();
+  else await page.keyboard.press('Escape');
   await expect(page.locator('.cm-content')).toBeVisible();
 }
 

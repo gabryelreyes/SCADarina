@@ -13,7 +13,6 @@ import { openscad } from './scad-language.js';
 import { includeLineFor } from './scad-includes.js';
 
 let view = null;
-let toggleCodeBtn = null;
 let sidebarRight = null;
 let sidebarRightResizer = null;
 
@@ -136,7 +135,6 @@ function handleEditorBlur() {
 }
 
 export function initEditor(elements, callbacks) {
-  toggleCodeBtn = elements.toggleCodeBtn;
   sidebarRight = elements.sidebarRight;
   sidebarRightResizer = elements.sidebarRightResizer;
 
@@ -150,7 +148,6 @@ export function initEditor(elements, callbacks) {
   });
   savedDoc = view.state.doc;
 
-  toggleCodeBtn.addEventListener('click', () => setCodePanelOpen(!isCodePanelOpen()));
 
   // Resizing for editor (sidebar-right)
   let isResizingRight = false;
@@ -197,7 +194,6 @@ export function setCodePanelOpen(open) {
   if (open === isCodePanelOpen()) return;
   sidebarRight.classList.toggle('open', open);
   if (!open) sidebarRight.style.width = '';
-  toggleCodeBtn.textContent = open ? 'hide code' : 'show code';
   if (onResizeCb) setTimeout(onResizeCb, 160);
 }
 

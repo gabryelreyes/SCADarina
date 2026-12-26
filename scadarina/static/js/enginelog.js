@@ -108,6 +108,15 @@ function showEntry(entry) {
   output.scrollTop = firstProblem ? Math.max(0, firstProblem.offsetTop - 4) : 0;
 }
 
+export function isEngineLogOpen() {
+  return !!panel && panel.classList.contains('open');
+}
+
+// Expands or collapses the log. Its header with the summary stays visible either way.
+export function setEngineLogOpen(open) {
+  if (panel) setOpen(open);
+}
+
 export function initEngineLog(elements, callbacks = {}) {
   panel = elements.panel;
   header = elements.header;
