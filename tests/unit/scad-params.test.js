@@ -142,3 +142,37 @@ test('a change still finds its parameter after lines were added above it', () =>
   const after = '// new first line\nsize = 10;\n';
   assert.equal(apply(after, valueEdit(after, one(before), '20')), '// new first line\nsize = 20;\n');
 });
+
+test('a value can be emptied and typed again', () => {
+  let code = 'wall = 1;\ncube(wall);\n';
+  const p = one(code);
+  code = apply(code, valueEdit(code, p, ''));
+  assert.equal(code, 'wall = ;\ncube(wall);\n');
+  code = apply(code, valueEdit(code, p, '25'));
+  assert.equal(code, 'wall = 25;\ncube(wall);\n');
+});
+
+test('a value that broke its line can still be replaced', () => {
+  const p = one('label = "box"; // note\n');
+  const broken = 'label = "box 2""; // note\n';
+  assert.equal(apply(broken, valueEdit(broken, p, '"fixed"')), 'label = "fixed"; // note\n');
+});
+
+test('a quote typed into a text value is escaped and read back', () => {
+  const code = 'label = "box";\n';
+  const written = formatValue(one(code), 'box 2"');
+  assert.equal(written, '"box 2\\""');
+  const after = apply(code, valueEdit(code, one(code), written));
+  assert.equal(after, 'label = "box 2\\"";\n');
+  assert.equal(one(after).value, 'box 2"');
+});
+
+test('a backslash at the end of a text value cannot swallow the closing quote', () => {
+  assert.equal(formatValue(one('label = "box";'), 'a\\'), '"a\\\\"');
+});
+
+test('escapes already written in the code are left alone', () => {
+  const p = one('s = "a\\nb\\\\c";');
+  assert.equal(p.value, 'a\\nb\\\\c');
+  assert.equal(formatValue(p, p.value), p.raw);
+});

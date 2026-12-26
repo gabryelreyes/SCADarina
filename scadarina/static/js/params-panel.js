@@ -72,6 +72,10 @@ const notifyChange = () => {
   if (onParamChange) onParamChange();
 };
 
+// While a number is typed by hand its box is empty or half-typed ("-", "1e") for a
+// moment. Nothing is written into the code until it holds a number again.
+const holdsNumber = (input) => input.value.trim() !== '' && Number.isFinite(parseFloat(input.value));
+
 function numberInput(value, step) {
   const input = document.createElement('input');
   input.type = 'number';
@@ -151,17 +155,26 @@ function buildControl(param) {
     });
     slider.addEventListener('change', notifyChange);
     number.addEventListener('input', () => {
+      if (!holdsNumber(number)) return;
       slider.value = number.value;
       commit(param, parseFloat(number.value), number.value);
     });
-    number.addEventListener('change', notifyChange);
+    number.addEventListener('change', () => {
+      if (holdsNumber(number)) notifyChange();
+      else number.value = slider.value; // left empty: the last value comes back
+    });
     return [slider, createStepper(number)];
   }
 
   if (param.type === 'number') {
     const number = numberInput(param.value, param.step);
-    number.addEventListener('input', () => commit(param, parseFloat(number.value), number.value));
-    number.addEventListener('change', notifyChange);
+    number.addEventListener('input', () => {
+      if (holdsNumber(number)) commit(param, parseFloat(number.value), number.value);
+    });
+    number.addEventListener('change', () => {
+      if (holdsNumber(number)) notifyChange();
+      else number.value = currentParameters[param.name]; // left empty: the last value comes back
+    });
     return [createStepper(number)];
   }
 
@@ -170,11 +183,14 @@ function buildControl(param) {
       const box = document.createElement('div');
       box.className = 'param-vector';
       const inputs = param.value.map((num) => numberInput(num, param.step));
-      inputs.forEach((input) => {
+      inputs.forEach((input, index) => {
         input.addEventListener('input', () => {
-          commit(param, inputs.map((el) => parseFloat(el.value) || 0));
+          if (inputs.every(holdsNumber)) commit(param, inputs.map((el) => parseFloat(el.value)));
         });
-        input.addEventListener('change', notifyChange);
+        input.addEventListener('change', () => {
+          if (holdsNumber(input)) notifyChange();
+          else input.value = currentParameters[param.name][index]; // left empty: the last value comes back
+        });
         box.appendChild(createStepper(input));
       });
       return [box];

@@ -11,6 +11,16 @@ test('the page loads and the default model previews', async ({ page }) => {
   await teeth.locator('input[type=number]').fill('42');
   expect(await getCode(page)).toContain('teeth = 42;');
   await expect(page.locator('#file-title')).toHaveClass(/modified/);
+
+  // Typed by hand, a number box is empty for a moment: the code must stay valid meanwhile.
+  const chamfer = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^chamfer_val$/ }) });
+  await chamfer.locator('input[type=number]').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  expect(await getCode(page)).toContain('chamfer_val = 0.4;');
+  await page.keyboard.type('0.8');
+  await page.keyboard.press('Tab');
+  expect(await getCode(page)).toContain('chamfer_val = 0.8;');
 });
 
 test('typing marks the file modified and Ctrl+S saves it', async ({ page }) => {

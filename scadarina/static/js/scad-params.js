@@ -23,6 +23,28 @@
 // module or function belongs to that module, not to the panel.
 
 const stripQuotes = (text) => text.replace(/^["']|["']$/g, '');
+
+// Text between quotes, as shown in a text field: an escaped quote (\") becomes a
+// plain one. Other escapes (\n, \\) stay as written in the code.
+const readText = (raw) => stripQuotes(raw).replace(/\\(\\|")/g, (pair, ch) => (ch === '"' ? '"' : pair));
+
+// The reverse: text from a text field as an OpenSCAD string. A quote is escaped,
+// escapes typed by the user stay as typed, and a lone backslash at the end is
+// doubled so that it cannot swallow the closing quote.
+function quoteText(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\') {
+      out += i + 1 < text.length ? ch + text[++i] : '\\\\';
+    } else if (ch === '"') {
+      out += '\\"';
+    } else {
+      out += ch;
+    }
+  }
+  return `"${out}"`;
+}
 const isNumeric = (text) => !isNaN(parseFloat(text)) && isFinite(text);
 
 // Moves over one line of code, keeping track of curly-brace depth and block comments.
@@ -97,7 +119,7 @@ function describe(name, rawVal, comment) {
   if (isExplicitText) {
     // Shown exactly as written: "0042" keeps its zeros, 42.0 its decimal.
     param.type = 'string';
-    param.value = param.quoted ? stripQuotes(rawVal) : rawVal;
+    param.value = param.quoted ? readText(rawVal) : rawVal;
     comment = comment.replace(/^\[(text|string)\]/i, '').trim();
   } else if (rangeMatch) {
     param.type = 'slider';
@@ -147,7 +169,7 @@ function describe(name, rawVal, comment) {
     param.step = decMatch ? Math.pow(10, -decMatch[1].length).toString() : '1';
   } else if (/^["'].*["']$/.test(rawVal)) {
     param.type = 'string';
-    param.value = stripQuotes(rawVal);
+    param.value = readText(rawVal);
   }
 
   return param.type ? { param, comment } : null;
@@ -242,24 +264,70 @@ export function formatValue(param, input) {
     case 'string': {
       // Written in quotes stays in quotes; an unquoted [text] value stays a bare number if it is one.
       const text = String(input).trim();
-      return !param.quoted && isNumeric(text) ? text : `"${text}"`;
+      return !param.quoted && isNumeric(text) ? text : quoteText(text);
     }
     default:
       return String(input);
   }
 }
 
-// The change that replaces only the value of `param` in `code` with `newRaw`,
-// as { from, to, insert }, or null when there is nothing to change.
-// The parameter is looked up again in `code`, on its own line first: the code may
-// have changed since `param` was read, and other lines may assign the same name.
-export function valueEdit(code, param, newRaw) {
-  const candidates = parseParameters(code).groups
+// Where the value of `name = value;` sits on one line, read as forgivingly as
+// possible: the value may be empty or have an unbalanced quote, as it does for a
+// moment while a control is being edited. null if the line does not assign `name`.
+function looseValueRange(text, name) {
+  const head = new RegExp(`^\\s*${name}\\s*=\\s*`).exec(text);
+  if (!head) return null;
+  const start = head[0].length;
+  let end = -1;
+  let inString = false;
+  for (let i = start; i < text.length && end === -1; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === ';') {
+      end = i;
+    }
+  }
+  if (end === -1) end = text.lastIndexOf(';');
+  if (end < start) return null;
+  return { from: start, to: start + text.slice(start, end).trimEnd().length };
+}
+
+// Finds the value of `param` in `code`, which may have changed since `param` was
+// read: its own line first, then any other line that sets the same name.
+function locateValue(code, param) {
+  const parsed = parseParameters(code).groups
     .flatMap((group) => group.params)
     .filter((candidate) => candidate.name === param.name);
-  const target = candidates.find((candidate) => candidate.line === param.line) || candidates[0];
+  const onOwnLine = parsed.find((candidate) => candidate.line === param.line);
+  if (onOwnLine) return { from: onOwnLine.valueFrom, to: onOwnLine.valueTo };
+
+  // The line may not read as a parameter right now (emptied or half-typed value).
+  const lines = code.split('\n');
+  const offsetOf = (index) => lines.slice(0, index).reduce((sum, text) => sum + text.length + 1, 0);
+  const loose = (index) => {
+    const range = index >= 0 && index < lines.length ? looseValueRange(lines[index], param.name) : null;
+    return range ? { from: offsetOf(index) + range.from, to: offsetOf(index) + range.to } : null;
+  };
+  const own = loose(param.line - 1);
+  if (own) return own;
+  if (parsed.length) return { from: parsed[0].valueFrom, to: parsed[0].valueTo };
+  for (let index = 0; index < lines.length; index++) {
+    const range = loose(index);
+    if (range) return range;
+  }
+  return null;
+}
+
+// The change that replaces only the value of `param` in `code` with `newRaw`,
+// as { from, to, insert }, or null when there is nothing to change.
+export function valueEdit(code, param, newRaw) {
+  const target = locateValue(code, param);
   if (!target) return null;
   const insert = String(newRaw);
-  if (code.slice(target.valueFrom, target.valueTo) === insert) return null;
-  return { from: target.valueFrom, to: target.valueTo, insert };
+  if (code.slice(target.from, target.to) === insert) return null;
+  return { from: target.from, to: target.to, insert };
 }
