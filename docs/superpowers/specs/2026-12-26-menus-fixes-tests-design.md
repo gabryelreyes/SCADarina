@@ -117,8 +117,14 @@ Rules:
 - Each entry shows its shortcut on the right where one exists.
 - Entries that cannot act are greyed out: Save, Save as, Preview and Full render
   while a mesh file (STL / OBJ / 3MF) is shown; Stop render unless a render is running.
-- Ticks and the engine choice reflect the real state and persist in the browser
-  (`scadarina_engine` already does; "Copy STL to /models" is new to persist).
+- Ticks and the engine choice reflect the real state and persist in the browser.
+  `scadarina_engine` and the engine log's open state (`scadarina_log_open`)
+  already do; "Copy STL to /models" and the visibility of the parameters panel
+  and the code editor are new to persist, so the app can start with a panel
+  hidden. *(The design author's call.)*
+- **View -> Engine log** expands and collapses the log body, reusing the state
+  the panel already stores. The panel's header strip with its error and warning
+  summary stays visible either way. *(The design author's call.)*
 - **New from template** asks before discarding unsaved typed edits, then loads
   the template as an unnamed file: Save asks for a name.
 - **Stop render** calls the existing `cancelRender()` in `app.js` and reports
@@ -196,6 +202,10 @@ Behaviour changes:
   draft exists, the code editor panel opens and a bar offers "restore draft" or
   "discard"; nothing is restored silently. A restored draft counts as unsaved
   and belongs to its original file, so Save writes there.
+  The bar stays until the user picks one of the two. Until then the stored
+  draft is never overwritten: new edits made while the offer is open are not
+  written as a draft (the leave-page warning still covers them), and the bar
+  says so. *(The design author's call.)*
 
 ### 5. Tests
 
