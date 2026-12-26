@@ -82,10 +82,17 @@ test('an error gets a marker that clears when its line is edited', async ({ page
 });
 
 test('a draft is offered after a reload and can be restored', async ({ page }) => {
+  const otherTab = await page.context().newPage();
+  await gotoApp(otherTab);
   await gotoApp(page);
   await openCodeEditor(page);
   await typeAtEnd(page, '\n// keep me');
   await page.waitForTimeout(1500); // the draft is written 1 s after the last change
+
+  // Another tab without typed edits leaves this tab's draft alone.
+  await otherTab.locator('#controls-container input[type=checkbox]').first().click();
+  expect(await page.evaluate(() => localStorage.getItem('scadarina_draft'))).toContain('// keep me');
+  await otherTab.close();
 
   page.once('dialog', (dialog) => dialog.accept()); // leave-page warning, if the browser shows one
   await page.reload();

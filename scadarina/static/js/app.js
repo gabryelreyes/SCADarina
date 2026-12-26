@@ -588,19 +588,22 @@ const draftBar = document.getElementById('draft-bar');
 const draftBarText = document.getElementById('draft-bar-text');
 let offeredDraft = readDraft(); // read before anything below can clear it
 let draftTimer = null;
+// Whether the stored draft is this tab's. Another tab's draft is never removed from here.
+let ownsDraft = false;
 
 function updateDraft() {
   if (offeredDraft) return;
   clearTimeout(draftTimer);
   draftTimer = null;
   if (!hasUnsavedEdits()) {
-    clearDraft();
+    if (ownsDraft) clearDraft();
+    ownsDraft = false;
     return;
   }
   draftTimer = setTimeout(() => {
     draftTimer = null;
     if (offeredDraft || !hasUnsavedEdits()) return;
-    writeDraft({ code: getCode(), path: editorFilePath, name: fileTitle.textContent });
+    if (writeDraft({ code: getCode(), path: editorFilePath, name: fileTitle.textContent })) ownsDraft = true;
   }, DRAFT_DELAY_MS);
 }
 onCodeChange(updateDraft);
@@ -624,6 +627,7 @@ document.getElementById('draftRestoreBtn').addEventListener('click', () => {
   const draft = offeredDraft;
   if (!draft || !confirmDiscardEdits(`the draft of ${draft.name}`)) return;
   closeDraftOffer();
+  ownsDraft = true; // the stored draft is now what this tab shows
   setStlMode(false);
   setCode(draft.code, { unsaved: true });
   // The draft belongs to the file it was typed in: Save writes there again.
