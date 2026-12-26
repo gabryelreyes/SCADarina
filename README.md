@@ -21,6 +21,7 @@ It parses OpenSCAD controls (like you'd see on one of those online generators), 
 - you can also open .stl, .obj, and .3mf files to e.g. roughly inspect or measure them
 - that said: a measuring function, snapping to vertices, with delta readings
 - a rudimentary file browser: you can create folders, upload and delete files, or save your current settings
+- a look into the installed libraries: browse them and read their files next to your model
 - a code editor with OpenSCAD syntax highlighting, suggestions, find and replace, and markers on the lines OpenSCAD complains about
 - a menu bar (`File`, `Render`, `View`, `Help`), with `preview` and `full render` always one click away
 - an engine log under the viewport that shows what OpenSCAD printed during the last render
@@ -52,6 +53,11 @@ Since **v1.2** you can choose between render engines: `stable` and `nightly` bui
 Syntax highlighting, folding, bracket matching, suggestions for the built-in modules and functions and for your own (`Ctrl+Space`), find and replace (`Ctrl+F`).
 Errors and warnings from OpenSCAD are marked on their line; a problem inside a library file is marked on the `include` / `use` line that pulls the library in.
 The parameter panel follows the code while you type.
+
+**Library files**
+
+The file panel has two tabs, `models` and `libraries`. `libraries` shows the folder OpenSCAD takes `include` / `use` files from. It can only be looked at: nothing there is uploaded, renamed or deleted through the UI.
+A click on a library file shows it read-only in the code editor. Your model stays loaded, with its unsaved changes; parameters, `Save` and rendering keep acting on the model. `back to my model` closes the library file again.
 
 | Shortcut | |
 |---|---|
@@ -95,6 +101,7 @@ Only assignments outside modules and functions are picked up, and everything bel
 - **New Feature:** `Save` / `Save as...` with a marker for unsaved changes, and a draft of unsaved code kept in the browser
 - **New Feature:** engine log panel, render timeout (`RENDER_TIMEOUT`), a new render stops the one still running
 - **New Feature:** a template model (`File -> New from template`)
+- **New Feature:** the file panel can show the libraries folder; library files open read-only next to the model
 - the parameter panel follows the code while typing; text parameters keep leading zeros; variables inside modules no longer show up as parameters
 - files saved from the UI get the owner of the `models` folder instead of `root`
 - temporary render files are removed again; paths outside `/models` are refused more strictly; status messages are shown as text
