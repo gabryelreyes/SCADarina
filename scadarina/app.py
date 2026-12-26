@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -20,6 +21,10 @@ UPLOAD_DIR = "/tmp/scad_work"
 # Where OpenSCAD looks for libraries; the app only ever reads this folder.
 LIBRARIES_DIR = os.path.expanduser("~/.local/share/OpenSCAD/libraries")
 LIBRARY_FILE_LIMIT = 5 * 1024 * 1024
+# scadformat formats code for "Format code"; None when the image was built without it.
+FORMATTER = shutil.which('scadformat')
+FORMAT_TIMEOUT = 15
+FORMAT_CODE_LIMIT = 2 * 1024 * 1024
 
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -91,6 +96,47 @@ for leftover in os.listdir(UPLOAD_DIR):
 @app.route('/')
 def index():
     return send_from_directory(STATIC_DIR, 'index.html')
+
+@app.route('/api/format', methods=['POST'])
+def format_code():
+    """Returns the code it is sent with tidy spacing and indentation. Nothing is stored."""
+    data = request.get_json(silent=True)
+    code = data.get('code') if isinstance(data, dict) else None
+    if not isinstance(code, str):
+        return jsonify({'error': 'Code required'}), 400
+    if len(code.encode('utf-8')) > FORMAT_CODE_LIMIT:
+        return jsonify({'error': 'The code is too long to format'}), 413
+    if not FORMATTER:
+        return jsonify({'error': 'this image was built without the formatter (scadformat)'}), 501
+    if not code.strip():
+        return jsonify({'code': code})
+
+    try:
+        result = subprocess.run(
+            [FORMATTER, '--log-level', 'error'],
+            input=code.encode('utf-8'), capture_output=True, timeout=FORMAT_TIMEOUT, cwd='/tmp',
+        )
+    except subprocess.TimeoutExpired:
+        return jsonify({'error': 'the formatter took too long'}), 504
+    except OSError as e:
+        return jsonify({'error': f'the formatter could not be started: {e}'}), 500
+
+    problems = result.stderr.decode('utf-8', errors='replace')
+    if result.returncode != 0:
+        syntax = re.search(r'syntax error on line (\d+):(\d+) - ([^\n]*)', problems)
+        if syntax:
+            line, column, message = int(syntax.group(1)), int(syntax.group(2)), syntax.group(3).strip()
+            return jsonify({
+                'error': f'syntax error on line {line}: {message}', 'line': line, 'column': column,
+            }), 422
+        last = problems.strip().splitlines()[-1:] or ['the formatter failed']
+        return jsonify({'error': last[0][:300]}), 500
+
+    formatted = result.stdout.decode('utf-8', errors='replace')
+    # The formatter may only change spacing. Anything else would change the model.
+    if ''.join(formatted.split()) != ''.join(code.split()):
+        return jsonify({'error': 'the formatter changed more than spacing, so the code was left as it is'}), 500
+    return jsonify({'code': formatted})
 
 @app.route('/api/version')
 def version():

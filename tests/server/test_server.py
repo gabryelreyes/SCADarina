@@ -210,6 +210,51 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.listing('goodlib')['files'], ['shapes.scad'])
 
 
+class FormatTests(unittest.TestCase):
+    """Format code: the server runs scadformat over the code it is sent."""
+
+    def format(self, code):
+        status, _, body = post_json('/api/format', {'code': code})
+        return status, json.loads(body)
+
+    def test_code_is_formatted(self):
+        status, data = self.format('module box(w,h=5){\ndifference(){\ncube([w,w,h],center=true);\n      cylinder(d=w/2,h=h);\n}\n}\n')
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data['code'], (
+            'module box(w, h = 5) {\n'
+            '  difference() {\n'
+            '    cube([w, w, h], center = true);\n'
+            '    cylinder(d = w / 2, h = h);\n'
+            '  }\n'
+            '}\n'
+        ))
+
+    def test_parameter_comments_stay_on_their_line(self):
+        code = '/* [Size] */\n// outer width\nwidth=40;        // [10:5:100]\nlabel="a;b // c";// [text]\n'
+        status, data = self.format(code)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data['code'], '/* [Size] */\n// outer width\nwidth = 40; // [10:5:100]\nlabel = "a;b // c"; // [text]\n')
+
+    def test_formatted_code_is_left_as_it_is(self):
+        once = self.format('for(i=[0:3])translate([i,0,0])cube(1);')[1]['code']
+        self.assertEqual(self.format(once), (200, {'code': once}))
+
+    def test_code_with_a_syntax_error_is_refused_with_its_line(self):
+        status, data = self.format('cube(1);\nsphere(2;\n')
+        self.assertEqual(status, 422, data)
+        self.assertEqual(data['line'], 2)
+        self.assertIn("missing ')'", data['error'])
+        self.assertNotIn('code', data)
+
+    def test_a_request_without_code_is_refused(self):
+        self.assertEqual(post_json('/api/format', {})[0], 400)
+        self.assertEqual(post_json('/api/format', {'code': 5})[0], 400)
+        self.assertEqual(request('GET', '/api/format')[0], 405)
+
+    def test_empty_code_stays_empty(self):
+        self.assertEqual(self.format(''), (200, {'code': ''}))
+
+
 class CleanupTests(unittest.TestCase):
     def test_no_render_file_is_left_behind(self):
         for code in ('cube(5);\n', 'cube(\n'):
