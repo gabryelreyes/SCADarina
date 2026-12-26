@@ -116,5 +116,19 @@ class PathTests(unittest.TestCase):
         self.assertNotEqual(request('GET', '/api/models?path=../models_evil')[0], 200)
 
 
+class CleanupTests(unittest.TestCase):
+    def test_no_render_file_is_left_behind(self):
+        for code in ('cube(5);\n', 'cube(\n'):
+            render(code)
+        self.assertEqual(in_container('ls /tmp/scad_work | wc -l').strip(), '0')
+
+    def test_the_whole_stl_still_arrives(self):
+        status, headers, body = render('sphere(20, $fn=64);\n', 'stable', preview=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(int(headers['Content-Length']), len(body))
+        self.assertTrue(body.startswith(b'solid'))
+        self.assertTrue(body.rstrip().endswith(b'endsolid OpenSCAD_Model'))
+
+
 if __name__ == '__main__':
     unittest.main()

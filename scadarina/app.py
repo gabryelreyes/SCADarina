@@ -21,6 +21,18 @@ UPLOAD_DIR = "/tmp/scad_work"
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+# Render files of a previous run that was stopped half-way are of no use any more.
+for leftover in os.listdir(UPLOAD_DIR):
+    remove_quietly(os.path.join(UPLOAD_DIR, leftover))
+
 @app.route('/')
 def index():
     return send_from_directory(STATIC_DIR, 'index.html')
@@ -380,13 +392,12 @@ def render_scad():
         with active_renders_lock:
             if active_renders.get(client_id) is render:
                 del active_renders[client_id]
-        if os.path.exists(scad_path):
-            os.remove(scad_path)
+        remove_quietly(scad_path)
     seconds = time.monotonic() - started
 
     # A killed run can leave a partial STL behind.
-    if (timed_out or render['superseded']) and os.path.exists(stl_path):
-        os.remove(stl_path)
+    if timed_out or render['superseded']:
+        remove_quietly(stl_path)
 
     if render['superseded']:
         # The client has already moved on to a newer render: no log is kept for this one.
@@ -427,12 +438,19 @@ def render_scad():
         return response, 504
 
     if not stl_generated:
+        remove_quietly(stl_path)
         err_msg = stderr.strip() or stdout.strip() or 'OpenSCAD failed to generate STL'
         response = jsonify({'error': err_msg, 'diagnostics': diagnostics})
         response.headers['X-Scad-Log-Id'] = task_id
         return response, 500
 
-    response = send_file(stl_path, mimetype='application/sla', as_attachment=False)
+    # The file is removed right away: the open handle keeps its content readable
+    # until the response has been sent, and nothing is left behind afterwards.
+    stl_file = open(stl_path, 'rb')
+    stl_size = os.fstat(stl_file.fileno()).st_size
+    remove_quietly(stl_path)
+    response = send_file(stl_file, mimetype='application/sla', as_attachment=False)
+    response.content_length = stl_size
     response.headers['X-Scad-Log-Id'] = task_id
     if diagnostics:
         # The body is the STL itself, so warnings travel in a header (JSON, ASCII-escaped).
