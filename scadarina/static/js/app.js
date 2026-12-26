@@ -16,6 +16,10 @@ import {
   setCode,
   getCurrentParameters,
   setEditorDiagnostics,
+  onCodeChange,
+  markCodeSaved,
+  isCodeModified,
+  hasUnsavedEdits,
   setStlMode as setEditorStlMode
 } from './editor.js';
 
@@ -34,6 +38,7 @@ const modelsList = document.getElementById('models-list');
 const downloadBtn = document.getElementById('downloadBtn');
 const renderBtn = document.getElementById('renderBtn');
 const saveServerBtn = document.getElementById('saveServerBtn');
+const saveAsServerBtn = document.getElementById('saveAsServerBtn');
 const saveCopyServerChk = document.getElementById('saveCopyServerChk');
 const refreshModelsBtn = document.getElementById('refreshModelsBtn');
 const newFolderBtn = document.getElementById('newFolderBtn');
@@ -104,6 +109,8 @@ if (engineDropdown && engineSelectBtn && engineSelectLabel && engineDropdownMenu
 
 // State
 let loadedFileName = 'model';
+let editorFilePath = null; // file in /models that the code in the editor belongs to, if any
+let isSaving = false;
 let isFullRenderAvailable = false;
 let isBusy = false;
 let isStlMode = false;
@@ -136,8 +143,27 @@ export function setStlMode(enabled, fileFormat = '3D') {
   isStlMode = enabled;
   renderBtn.disabled = enabled;
   saveServerBtn.disabled = enabled;
+  saveAsServerBtn.disabled = enabled;
   setEditorStlMode(enabled, fileFormat);
+  updateModifiedMarker();
 }
+
+// Shows a dot after the file name while the code differs from its saved version.
+function updateModifiedMarker() {
+  const modified = !isStlMode && isCodeModified();
+  fileTitle.classList.toggle('modified', modified);
+  if (modified) fileTitle.setAttribute('data-tooltip', 'unsaved changes');
+  else fileTitle.removeAttribute('data-tooltip');
+}
+
+// Asks before code typed into the editor is replaced by another file.
+function confirmDiscardEdits(nextName) {
+  if (!hasUnsavedEdits()) return true;
+  const current = editorFilePath || 'the editor';
+  return confirm(`Your changes to ${current} are not saved.\n\nDiscard them and open ${nextName}?`);
+}
+
+const isCodeFileName = (name) => !/\.(stl|obj|3mf)$/i.test(name);
 
 // Marks the lines OpenSCAD complained about, unless the code changed while it was rendering.
 function showDiagnostics(renderedCode, diagnostics) {
@@ -237,6 +263,7 @@ async function promptSaveFile() {
 }
 
 async function openServerModel(relPath, displayFilename) {
+  if (isCodeFileName(displayFilename) && !confirmDiscardEdits(displayFilename)) return;
   clearScene();
   setStatus(`opening ${displayFilename}...`, false, true);
   try {
@@ -285,6 +312,7 @@ async function openServerModel(relPath, displayFilename) {
     setStlMode(false);
     const data = await res.json();
     setCode(data.content);
+    editorFilePath = relPath;
 
     isFullRenderAvailable = false;
     parseParameters();
@@ -310,34 +338,79 @@ downloadBtn.addEventListener('click', async () => {
 
 renderBtn.addEventListener('click', () => triggerRun(false));
 
-saveServerBtn.addEventListener('click', async () => {
-  const defaultName = `${loadedFileName}.scad`;
-  const targetName = prompt('Filename to save into /models:', defaultName);
-  if (!targetName) return;
+async function postModel(path, code, options) {
+  const res = await fetch('/api/models', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename: path, code, overwrite: options.overwrite, must_exist: options.mustExist })
+  });
+  const data = await res.json().catch(() => ({ error: `Server error (${res.status})` }));
+  return { ok: res.ok, status: res.status, data };
+}
 
-  setStatus('Saving file to server...');
+// Saves the code to /models. Plain save writes back to the file the code belongs to;
+// "save as", or a save without such a file, asks for a name first.
+async function saveToServer(saveAs = false) {
+  if (isStlMode || isSaving) return;
+  isSaving = true;
   try {
-    const res = await fetch('/api/models', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: targetName, code: getCode() })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
+    const code = getCode();
+    let target = saveAs ? null : editorFilePath;
+    let result = null;
 
+    if (target) {
+      setStatus('Saving file to server...');
+      result = await postModel(target, code, { overwrite: true, mustExist: true });
+    }
+    if (!target || result.status === 404) {
+      const suggested = editorFilePath || `${loadedFileName}.scad`;
+      const question = target
+        ? `${target} no longer exists in /models. Save as:`
+        : 'Save into /models as (a folder is allowed, e.g. parts/box.scad):';
+      target = (prompt(question, suggested) || '').trim();
+      if (!target) {
+        setStatus('');
+        return;
+      }
+      setStatus('Saving file to server...');
+      result = await postModel(target, code, { overwrite: false, mustExist: false });
+      if (result.status === 409) {
+        const existing = result.data.path || target;
+        if (existing !== editorFilePath && !confirm(`${existing} already exists in /models.\n\nOverwrite it?`)) {
+          setStatus('');
+          return;
+        }
+        result = await postModel(target, code, { overwrite: true, mustExist: false });
+      }
+    }
+    if (!result.ok) throw new Error(result.data.error || 'Server error');
+
+    const data = result.data;
+    editorFilePath = data.path || data.filename;
     loadedFileName = data.filename.replace(/\.[^/.]+$/, '');
-    setActiveServerFile(data.path || data.filename);
+    setActiveServerFile(editorFilePath);
     fileTitle.textContent = data.filename;
-    setStatus(`Saved as ${data.path || data.filename}`);
+    // Edits made while the request was on its way stay marked as unsaved.
+    if (getCode() === code) markCodeSaved();
+    setStatus(`Saved ${editorFilePath}`);
     loadServerModels();
   } catch (err) {
     setStatus('Save error: ' + err.message, true);
+  } finally {
+    isSaving = false;
   }
-});
+}
+
+saveServerBtn.addEventListener('click', () => saveToServer(false));
+saveAsServerBtn.addEventListener('click', () => saveToServer(true));
 
 fileInput.addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (isCodeFileName(file.name) && !confirmDiscardEdits(file.name)) {
+    fileInput.value = '';
+    return;
+  }
   clearScene();
   setStatus(`opening ${file.name}...`, false, true);
   setActiveServerFile(null);
@@ -388,6 +461,7 @@ fileInput.addEventListener('change', (e) => {
   const reader = new FileReader();
   reader.onload = (evt) => {
     setCode(evt.target.result);
+    editorFilePath = null;
     isFullRenderAvailable = false;
     parseParameters();
     triggerRun(true);
@@ -396,11 +470,12 @@ fileInput.addEventListener('change', (e) => {
 });
 
 // Keyboard shortcuts, active wherever the focus is:
-// Ctrl/Cmd+S save to /models, Ctrl/Cmd+Enter preview, Ctrl/Cmd+Shift+Enter full render.
+// Ctrl/Cmd+S save, Ctrl/Cmd+Shift+S save as, Ctrl/Cmd+Enter preview,
+// Ctrl/Cmd+Shift+Enter full render.
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const key = (e.key || '').toLowerCase();
-  const isSave = key === 's' && !e.shiftKey;
+  const isSave = key === 's';
   if (!isSave && key !== 'enter') return;
 
   // Capture phase: keep the browser's save dialog and the editor's own Ctrl+Enter out of it.
@@ -409,13 +484,22 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || isStlMode) return;
 
   if (isSave) {
-    saveServerBtn.click();
+    saveToServer(e.shiftKey);
     return;
   }
   parseParameters();
   isFullRenderAvailable = false;
   triggerRun(!e.shiftKey);
 }, true);
+
+// Unsaved changes: mark them next to the file name, and ask before the page is left
+// with code typed into the editor that was never saved.
+onCodeChange(updateModifiedMarker);
+window.addEventListener('beforeunload', (e) => {
+  if (!hasUnsavedEdits()) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
 
 // App Initialization
 initViewer({
@@ -516,8 +600,8 @@ initModels(
 // Dynamic alignment so distance (export STL -> show parameters) matches (save to /models -> full render)
 function alignCodeToggleBar() {
   const codeToggleBar = document.getElementById('code-toggle-bar');
-  if (!codeToggleBar || !saveServerBtn || !renderBtn || !downloadBtn) return;
-  const saveRect = saveServerBtn.getBoundingClientRect();
+  if (!codeToggleBar || !saveAsServerBtn || !renderBtn || !downloadBtn) return;
+  const saveRect = saveAsServerBtn.getBoundingClientRect();
   const renderRect = renderBtn.getBoundingClientRect();
   const downloadRect = downloadBtn.getBoundingClientRect();
   const gap = renderRect.left - saveRect.right;

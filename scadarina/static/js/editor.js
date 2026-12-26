@@ -23,6 +23,13 @@ let onResizeCb = null;
 let onCodeBlurCb = null;
 let isStlMode = false;
 
+// Saved-state tracking: the document as last loaded or saved, and whether the
+// user has edited the code by hand since then (parameter widgets do not count).
+let savedDoc = null;
+let editedByHand = false;
+let applyingParamEdit = false;
+const changeListeners = [];
+
 // Editor chrome matching the app's dark UI (token colours live in scad-language.js).
 const editorTheme = EditorView.theme({
   '&': { height: '100%', fontSize: '12px', color: '#d4d4d4', backgroundColor: '#1e1e1e' },
@@ -77,10 +84,18 @@ function createState(doc) {
       lintGutter(),
       editorTheme,
       EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          if (!applyingParamEdit) editedByHand = true;
+          notifyCodeChange();
+        }
         if (update.focusChanged && !update.view.hasFocus) handleEditorBlur();
       })
     ]
   });
+}
+
+function notifyCodeChange() {
+  changeListeners.forEach((listener) => listener());
 }
 
 function handleEditorBlur() {
@@ -104,6 +119,7 @@ export function initEditor(elements, callbacks) {
     state: createState(elements.initialCode || ''),
     parent: elements.editor
   });
+  savedDoc = view.state.doc;
 
   toggleCodeBtn.addEventListener('click', () => {
     sidebarRight.classList.toggle('open');
@@ -163,6 +179,30 @@ export function getCode() {
 // Loads new content as a fresh document: undo history and error markers start over.
 export function setCode(newCode) {
   view.setState(createState(newCode));
+  markCodeSaved();
+}
+
+// Calls `listener` whenever the code or its saved state changes.
+export function onCodeChange(listener) {
+  changeListeners.push(listener);
+}
+
+// Declares the current code as the saved version.
+export function markCodeSaved() {
+  savedDoc = view.state.doc;
+  editedByHand = false;
+  notifyCodeChange();
+}
+
+// True when the code differs from the version last loaded or saved.
+export function isCodeModified() {
+  return !!view && !view.state.doc.eq(savedDoc);
+}
+
+// True when that difference includes edits typed into the editor. Values changed
+// only through the parameter panel are quick to redo and do not count.
+export function hasUnsavedEdits() {
+  return editedByHand && isCodeModified();
 }
 
 // Marks lines reported by OpenSCAD. items: [{ line, severity, message }], line is 1-based.
@@ -236,7 +276,12 @@ export function updateCodeText(varName, newValStr) {
   const insert = String(newValStr);
   if (match[2] === insert) return;
   const from = match.index + match[1].length;
-  view.dispatch({ changes: { from, to: from + match[2].length, insert } });
+  applyingParamEdit = true;
+  try {
+    view.dispatch({ changes: { from, to: from + match[2].length, insert } });
+  } finally {
+    applyingParamEdit = false;
+  }
 }
 
 export function parseParameters() {

@@ -80,15 +80,24 @@ def save_model_file():
         return jsonify({'error': 'No code provided'}), 400
     if not filename.lower().endswith(('.scad', '.csg')):
         filename += '.scad'
+    # "save as" sends overwrite=false to be asked first; "save" of an open file sends
+    # must_exist=true so a file renamed or deleted meanwhile is not silently recreated.
+    overwrite = data.get('overwrite', True) is not False
+    must_exist = data.get('must_exist', False) is True
 
     try:
         dest_path = get_safe_path(filename)
         if os.path.isdir(dest_path):
             return jsonify({'error': 'A folder with that name already exists'}), 400
+        rel_path = os.path.relpath(dest_path, MODELS_DIR).replace(os.sep, '/')
+        exists = os.path.isfile(dest_path)
+        if must_exist and not exists:
+            return jsonify({'error': f'{rel_path} no longer exists', 'path': rel_path}), 404
+        if exists and not overwrite:
+            return jsonify({'error': f'{rel_path} already exists', 'path': rel_path}), 409
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
         with open(dest_path, 'w', encoding='utf-8') as f:
             f.write(code)
-        rel_path = os.path.relpath(dest_path, MODELS_DIR).replace(os.sep, '/')
         return jsonify({'success': True, 'filename': os.path.basename(dest_path), 'path': rel_path})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
