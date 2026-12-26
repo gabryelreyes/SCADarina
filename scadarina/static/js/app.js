@@ -11,17 +11,21 @@ import {
 
 import {
   initEditor,
-  parseParameters,
   getCode,
   setCode,
-  getCurrentParameters,
   setEditorDiagnostics,
   onCodeChange,
   markCodeSaved,
   isCodeModified,
-  hasUnsavedEdits,
-  setStlMode as setEditorStlMode
+  hasUnsavedEdits
 } from './editor.js';
+
+import {
+  initParamsPanel,
+  refreshParameters,
+  getCurrentParameters,
+  setParamsMeshMode
+} from './params-panel.js';
 
 import {
   initModels,
@@ -156,7 +160,7 @@ export function setStlMode(enabled, fileFormat = '3D') {
   renderBtn.disabled = enabled;
   saveServerBtn.disabled = enabled;
   saveAsServerBtn.disabled = enabled;
-  setEditorStlMode(enabled, fileFormat);
+  setParamsMeshMode(enabled, fileFormat);
   updateModifiedMarker();
 }
 
@@ -373,7 +377,7 @@ async function openServerModel(relPath, displayFilename) {
     editorFilePath = relPath;
 
     isFullRenderAvailable = false;
-    parseParameters();
+    refreshParameters();
     await triggerRun(true);
   } catch (err) {
     setStatus('Error: ' + err.message, true);
@@ -521,7 +525,7 @@ fileInput.addEventListener('change', (e) => {
     setCode(evt.target.result);
     editorFilePath = null;
     isFullRenderAvailable = false;
-    parseParameters();
+    refreshParameters();
     triggerRun(true);
   };
   reader.readAsText(file);
@@ -545,7 +549,7 @@ window.addEventListener('keydown', (e) => {
     saveToServer(e.shiftKey);
     return;
   }
-  parseParameters();
+  refreshParameters();
   isFullRenderAvailable = false;
   triggerRun(!e.shiftKey);
 }, true);
@@ -579,11 +583,22 @@ initEditor(
   {
     editor,
     initialCode: defaultCode ? defaultCode.value : '',
-    controlsContainer,
     toggleCodeBtn,
     sidebarRight,
     sidebarRightResizer
   },
+  {
+    onResize: onResize,
+    onCodeBlur: () => {
+      if (isStlMode) return;
+      isFullRenderAvailable = false;
+      refreshParameters();
+    }
+  }
+);
+
+initParamsPanel(
+  { container: controlsContainer },
   {
     onParamChange: () => {
       isFullRenderAvailable = false;
@@ -591,10 +606,6 @@ initEditor(
     },
     onColorChange: (hex) => {
       updateMeshColor(hex);
-    },
-    onResize: onResize,
-    onCodeBlur: () => {
-      isFullRenderAvailable = false;
     }
   }
 );
@@ -758,7 +769,7 @@ window.addEventListener('pagehide', () => cancelRender());
 
 // Initial bootstrap
 loadServerModels();
-parseParameters();
+refreshParameters();
 triggerRun(true);
 alignCodeToggleBar();
 initTooltips();

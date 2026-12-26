@@ -1254,3 +1254,21 @@ input[type="file"] {
   opacity: 1;
   transform: translateY(0);
 }
+
+/* Parameter panel: notices and vector controls */
+.param-notice {
+  color: #888888;
+  font-size: 11px;
+  padding: 4px;
+}
+
+.param-vector {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.param-vector-text {
+  flex: 1.2;
+  width: auto;
+}
