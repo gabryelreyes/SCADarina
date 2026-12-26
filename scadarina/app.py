@@ -17,6 +17,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 UPLOAD_DIR = "/tmp/scad_work"
+# Where OpenSCAD looks for libraries; the app only ever reads this folder.
+LIBRARIES_DIR = os.path.expanduser("~/.local/share/OpenSCAD/libraries")
+LIBRARY_FILE_LIMIT = 5 * 1024 * 1024
 
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -146,6 +149,72 @@ def list_models():
         folders.sort(key=str.lower)
         files.sort(key=str.lower)
         return jsonify({'current': folder.replace('\\', '/'), 'folders': folders, 'files': files})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+def get_library_path(rel_path):
+    """Returns the absolute path for a path inside the libraries folder, or raises ValueError.
+
+    Links are resolved first: one that points out of the folder is refused.
+    """
+    rel_path = rel_path.strip().replace('\\', '/').lstrip('/')
+    root = os.path.realpath(LIBRARIES_DIR)
+    full_path = os.path.realpath(os.path.join(root, rel_path))
+    if full_path != root and not full_path.startswith(root + os.sep):
+        raise ValueError("Invalid path")
+    return full_path
+
+def is_shown_library_path(rel_path):
+    """Hidden files and folders (such as .git) are neither listed nor served."""
+    return not any(part.startswith('.') for part in rel_path.replace('\\', '/').split('/'))
+
+@app.route('/api/libraries', methods=['GET'])
+def list_libraries():
+    folder = request.args.get('path', '').strip().replace('\\', '/').strip('/')
+    try:
+        target_dir = get_library_path(folder)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    try:
+        if not os.path.isdir(target_dir) or not is_shown_library_path(folder):
+            if folder:
+                return jsonify({'error': 'Folder not found'}), 404
+            return jsonify({'current': '', 'folders': [], 'files': []})
+
+        folders = []
+        files = []
+        for entry in os.scandir(target_dir):
+            if entry.name.startswith('.'):
+                continue
+            try:
+                get_library_path(os.path.join(folder, entry.name))
+            except ValueError:
+                continue  # a link that leaves the libraries folder
+            if entry.is_dir():
+                folders.append(entry.name)
+            elif entry.is_file() and entry.name.lower().endswith('.scad'):
+                files.append(entry.name)
+
+        folders.sort(key=str.lower)
+        files.sort(key=str.lower)
+        return jsonify({'current': folder, 'folders': folders, 'files': files})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/libraries/file', methods=['GET'])
+def load_library_file():
+    filepath = request.args.get('path', '').strip().replace('\\', '/').strip('/')
+    try:
+        path = get_library_path(filepath)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    try:
+        if not os.path.isfile(path) or not path.lower().endswith('.scad') or not is_shown_library_path(filepath):
+            return jsonify({'error': 'File not found'}), 404
+        if os.path.getsize(path) > LIBRARY_FILE_LIMIT:
+            return jsonify({'error': 'File is too large to show'}), 413
+        with open(path, 'r', encoding='utf-8', errors='replace') as f:
+            return jsonify({'filename': os.path.basename(filepath), 'path': filepath, 'content': f.read()})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

@@ -14,6 +14,16 @@ let activeServerFile = null;
 let setStatus = null;
 let onOpenModel = null;
 
+// The panel shows either the models folder or the libraries folder. Libraries are
+// only looked at: no upload, new folder, rename, delete, and a file opens read-only.
+let showingLibraries = false;
+let libraryPath = '';
+let activeLibraryFile = null;
+let onOpenLibraryFile = null;
+let browserModelsBtn = null;
+let browserLibrariesBtn = null;
+let listRequest = 0;
+
 export function initModels(elements, callbacks) {
   modelsPanel = elements.modelsPanel;
   modelsList = elements.modelsList;
@@ -26,6 +36,14 @@ export function initModels(elements, callbacks) {
 
   setStatus = callbacks.setStatus;
   onOpenModel = callbacks.onOpenModel;
+  onOpenLibraryFile = callbacks.onOpenLibraryFile;
+
+  browserModelsBtn = elements.browserModelsBtn;
+  browserLibrariesBtn = elements.browserLibrariesBtn;
+  if (browserModelsBtn && browserLibrariesBtn) {
+    browserModelsBtn.addEventListener('click', () => showLibraries(false));
+    browserLibrariesBtn.addEventListener('click', () => showLibraries(true));
+  }
 
   const STORAGE_KEY_MODELS_HEIGHT = 'scadarina_models_panel_height';
   const savedHeight = loadSetting(STORAGE_KEY_MODELS_HEIGHT);
@@ -109,6 +127,24 @@ export function initModels(elements, callbacks) {
   });
 }
 
+// Switches the panel between the models folder and the libraries folder.
+export function showLibraries(show) {
+  showingLibraries = show;
+  modelsPanel.classList.toggle('read-only', show);
+  browserModelsBtn.setAttribute('aria-pressed', String(!show));
+  browserLibrariesBtn.setAttribute('aria-pressed', String(show));
+  loadServerModels();
+}
+
+// The library file shown in the editor panel, if any, is highlighted in the list.
+export function setActiveLibraryFile(file) {
+  activeLibraryFile = file;
+  if (!showingLibraries) return;
+  modelsList.querySelectorAll('.file-entry').forEach((el) => {
+    el.classList.toggle('active', !!file && el.dataset.path === file);
+  });
+}
+
 export function getActiveServerFile() {
   return activeServerFile;
 }
@@ -125,57 +161,109 @@ export function setCurrentBrowserPath(path) {
   currentBrowserPath = path;
 }
 
+function listEntry(className, iconSrc) {
+  const li = document.createElement('li');
+  li.className = className;
+  if (iconSrc) {
+    const icon = document.createElement('img');
+    icon.src = iconSrc;
+    icon.className = 'folder-icon';
+    icon.alt = '';
+    li.appendChild(icon);
+  }
+  return li;
+}
+
+function entryLabel(text, title, onClick) {
+  const label = document.createElement('span');
+  label.className = 'file-name-label';
+  label.textContent = text;
+  label.title = title;
+  label.addEventListener('click', onClick);
+  return label;
+}
+
+function actionButton(title, icon, onClick) {
+  const button = document.createElement('button');
+  button.className = 'file-action-btn';
+  button.title = title;
+  const span = document.createElement('span');
+  span.className = 'btn-icon';
+  span.style.webkitMaskImage = `url(/svg/${icon}.svg)`;
+  span.style.maskImage = `url(/svg/${icon}.svg)`;
+  button.appendChild(span);
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return button;
+}
+
+function listNotice(text, color = '#888888') {
+  const li = document.createElement('li');
+  const span = document.createElement('span');
+  span.style.cssText = `color:${color}; font-size:11px; padding:4px;`;
+  span.textContent = text;
+  li.appendChild(span);
+  return li;
+}
+
+// Draws the folder the panel currently shows: a models folder or a libraries folder.
 export async function loadServerModels() {
+  const inLibraries = showingLibraries;
+  const rootName = inLibraries ? '/libraries' : '/models';
+  const api = inLibraries ? '/api/libraries' : '/api/models';
+  const path = inLibraries ? libraryPath : currentBrowserPath;
+  const goTo = (newPath) => {
+    if (inLibraries) libraryPath = newPath;
+    else currentBrowserPath = newPath;
+    loadServerModels();
+  };
+  const request = ++listRequest;
+
   try {
-    const url = `/api/models${currentBrowserPath ? `?path=${encodeURIComponent(currentBrowserPath)}` : ''}`;
-    const res = await fetch(url);
+    const res = await fetch(`${api}${path ? `?path=${encodeURIComponent(path)}` : ''}`);
     const data = await res.json();
+    if (request !== listRequest) return; // the panel has moved on since this was asked
+    if (!res.ok && inLibraries && path) {
+      goTo(''); // a library folder that is gone: start again at the top
+      return;
+    }
     modelsList.innerHTML = '';
 
     modelsCurrentPath.innerHTML = '';
     const rootLink = document.createElement('span');
-    rootLink.textContent = '/models';
+    rootLink.textContent = rootName;
     rootLink.style.cursor = 'pointer';
     rootLink.title = 'root folder';
-    rootLink.addEventListener('click', () => {
-      currentBrowserPath = '';
-      loadServerModels();
-    });
+    rootLink.addEventListener('click', () => goTo(''));
     modelsCurrentPath.appendChild(rootLink);
 
-    if (currentBrowserPath) {
-      const parts = currentBrowserPath.split('/').filter(Boolean);
-      let accPath = '';
-      parts.forEach((part) => {
-        accPath += (accPath ? '/' : '') + part;
-        const thisPath = accPath;
-        const slashSpan = document.createElement('span');
-        slashSpan.textContent = '/';
-        slashSpan.style.color = '#666666';
-        const partSpan = document.createElement('span');
-        partSpan.textContent = part;
-        partSpan.style.cursor = 'pointer';
-        partSpan.title = `go to /${thisPath}`;
-        partSpan.addEventListener('click', () => {
-          currentBrowserPath = thisPath;
-          loadServerModels();
-        });
-        modelsCurrentPath.appendChild(slashSpan);
-        modelsCurrentPath.appendChild(partSpan);
-      });
-    }
+    const parts = path.split('/').filter(Boolean);
+    let accPath = '';
+    parts.forEach((part) => {
+      accPath += (accPath ? '/' : '') + part;
+      const thisPath = accPath;
+      const slashSpan = document.createElement('span');
+      slashSpan.textContent = '/';
+      slashSpan.style.color = '#666666';
+      const partSpan = document.createElement('span');
+      partSpan.textContent = part;
+      partSpan.style.cursor = 'pointer';
+      partSpan.title = `go to /${thisPath}`;
+      partSpan.addEventListener('click', () => goTo(thisPath));
+      modelsCurrentPath.appendChild(slashSpan);
+      modelsCurrentPath.appendChild(partSpan);
+    });
 
-    if (currentBrowserPath) {
-      const upLi = document.createElement('li');
-      upLi.className = 'file-entry folder-entry';
-      upLi.innerHTML = '<img src="/svg/folder.svg" class="folder-icon" alt=""><span class="file-name-label">/..</span>';
+    if (path) {
+      const upLi = listEntry('file-entry folder-entry', '/svg/folder.svg');
       upLi.title = 'up one folder';
-      upLi.addEventListener('click', () => {
-        const parts = currentBrowserPath.split('/').filter(Boolean);
-        parts.pop();
-        currentBrowserPath = parts.join('/');
-        loadServerModels();
-      });
+      const upLabel = document.createElement('span');
+      upLabel.className = 'file-name-label';
+      upLabel.textContent = '/..';
+      upLi.appendChild(upLabel);
+      upLi.addEventListener('click', () => goTo(parts.slice(0, -1).join('/')));
       modelsList.appendChild(upLi);
     }
 
@@ -183,119 +271,60 @@ export async function loadServerModels() {
     const files = data.files || [];
 
     if (folders.length === 0 && files.length === 0) {
-      const emptyLi = document.createElement('li');
-      emptyLi.innerHTML = '<span style="color:#888888; font-size:11px; padding:4px;">folder is empty</span>';
-      modelsList.appendChild(emptyLi);
+      modelsList.appendChild(listNotice(inLibraries && !path ? 'no libraries installed' : 'folder is empty'));
       return;
     }
 
-    folders.forEach(folder => {
-      const relFolder = currentBrowserPath ? `${currentBrowserPath}/${folder}` : folder;
-      const li = document.createElement('li');
-      li.className = 'file-entry folder-entry';
+    folders.forEach((folder) => {
+      const relFolder = path ? `${path}/${folder}` : folder;
+      const li = listEntry('file-entry folder-entry', '/svg/folder.svg');
+      li.appendChild(entryLabel(`/${folder}`, `enter folder /${folder}`, () => goTo(relFolder)));
 
-      const icon = document.createElement('img');
-      icon.src = '/svg/folder.svg';
-      icon.className = 'folder-icon';
-      icon.alt = '';
-
-      const label = document.createElement('span');
-      label.className = 'file-name-label';
-      label.textContent = `/${folder}`;
-      label.title = `enter folder /${folder}`;
-      label.addEventListener('click', () => {
-        currentBrowserPath = relFolder;
-        loadServerModels();
-      });
-
-      const actions = document.createElement('div');
-      actions.className = 'file-actions';
-
-      const renBtn = document.createElement('button');
-      renBtn.className = 'file-action-btn';
-      renBtn.title = `rename folder /${folder}`;
-      renBtn.innerHTML = '<span class="btn-icon" style="-webkit-mask-image: url(/svg/rename.svg); mask-image: url(/svg/rename.svg);"></span>';
-      renBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        renameServerItem(relFolder, folder);
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.className = 'file-action-btn';
-      delBtn.title = `delete folder /${folder} permanently`;
-      delBtn.innerHTML = '<span class="btn-icon" style="-webkit-mask-image: url(/svg/delete.svg); mask-image: url(/svg/delete.svg);"></span>';
-      delBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteServerItem(relFolder, folder, true);
-      });
-
-      actions.appendChild(renBtn);
-      actions.appendChild(delBtn);
-
-      li.appendChild(icon);
-      li.appendChild(label);
-      li.appendChild(actions);
+      if (!inLibraries) {
+        const actions = document.createElement('div');
+        actions.className = 'file-actions';
+        actions.appendChild(actionButton(`rename folder /${folder}`, 'rename', () => renameServerItem(relFolder, folder)));
+        actions.appendChild(actionButton(`delete folder /${folder} permanently`, 'delete', () => deleteServerItem(relFolder, folder, true)));
+        li.appendChild(actions);
+      }
       modelsList.appendChild(li);
     });
 
-    files.forEach(file => {
-      const relFile = currentBrowserPath ? `${currentBrowserPath}/${file}` : file;
-      const li = document.createElement('li');
-      li.className = 'file-entry';
+    files.forEach((file) => {
+      const relFile = path ? `${path}/${file}` : file;
+      const li = listEntry('file-entry');
+      li.dataset.path = relFile;
+
+      if (inLibraries) {
+        li.classList.toggle('active', activeLibraryFile === relFile);
+        li.appendChild(entryLabel(file, `look at ${file} (read-only)`, () => {
+          if (onOpenLibraryFile) onOpenLibraryFile(relFile, file);
+        }));
+        modelsList.appendChild(li);
+        return;
+      }
+
       if (activeServerFile && (activeServerFile === relFile || activeServerFile === file)) {
         li.classList.add('active');
       }
-
-      const label = document.createElement('span');
-      label.className = 'file-name-label';
-      label.textContent = file;
-      label.title = `open ${file} in viewer and editor`;
-      label.addEventListener('click', () => {
-        if (onOpenModel) {
-          onOpenModel(relFile, file);
-        }
-      });
+      li.appendChild(entryLabel(file, `open ${file} in viewer and editor`, () => {
+        if (onOpenModel) onOpenModel(relFile, file);
+      }));
 
       const actions = document.createElement('div');
       actions.className = 'file-actions';
-
-      const dlBtn = document.createElement('button');
-      dlBtn.className = 'file-action-btn';
-      dlBtn.title = `download ${file} to your computer`;
-      dlBtn.innerHTML = '<span class="btn-icon" style="-webkit-mask-image: url(/svg/download.svg); mask-image: url(/svg/download.svg);"></span>';
-      dlBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
+      actions.appendChild(actionButton(`download ${file} to your computer`, 'download', () => {
         window.location.href = `/api/models/download?path=${encodeURIComponent(relFile)}`;
-      });
-
-      const renBtn = document.createElement('button');
-      renBtn.className = 'file-action-btn';
-      renBtn.title = `rename ${file}`;
-      renBtn.innerHTML = '<span class="btn-icon" style="-webkit-mask-image: url(/svg/rename.svg); mask-image: url(/svg/rename.svg);"></span>';
-      renBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        renameServerItem(relFile, file);
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.className = 'file-action-btn';
-      delBtn.title = `delete ${file} permanently`;
-      delBtn.innerHTML = '<span class="btn-icon" style="-webkit-mask-image: url(/svg/delete.svg); mask-image: url(/svg/delete.svg);"></span>';
-      delBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteServerItem(relFile, file, false);
-      });
-
-      actions.appendChild(dlBtn);
-      actions.appendChild(renBtn);
-      actions.appendChild(delBtn);
-
-      li.appendChild(label);
+      }));
+      actions.appendChild(actionButton(`rename ${file}`, 'rename', () => renameServerItem(relFile, file)));
+      actions.appendChild(actionButton(`delete ${file} permanently`, 'delete', () => deleteServerItem(relFile, file, false)));
       li.appendChild(actions);
       modelsList.appendChild(li);
     });
   } catch (err) {
-    modelsList.innerHTML = '<li style="color:#ff3b30; font-size:11px;">Error loading models</li>';
+    if (request !== listRequest) return;
+    modelsList.innerHTML = '';
+    modelsList.appendChild(listNotice(`Error loading ${rootName}`, '#ff3b30'));
   }
 }
 

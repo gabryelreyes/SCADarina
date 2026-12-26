@@ -13,6 +13,14 @@ import { openscad } from './scad-language.js';
 import { includeLineFor } from './scad-includes.js';
 
 let view = null;
+// A library file shown read-only over the model's code. The model's own editor
+// stays alive underneath: parameters, markers, save and render keep using it.
+let peekView = null;
+let editorEl = null;
+let peekEl = null;
+let peekBar = null;
+let peekBarText = null;
+let onPeekCloseCb = null;
 let sidebarRight = null;
 let sidebarRightResizer = null;
 
@@ -141,6 +149,13 @@ export function initEditor(elements, callbacks) {
   onResizeCb = callbacks.onResize;
   onCodeBlurCb = callbacks.onCodeBlur;
   onCodeIdleCb = callbacks.onCodeIdle;
+  onPeekCloseCb = callbacks.onPeekClose;
+
+  editorEl = elements.editor;
+  peekEl = elements.peekView;
+  peekBar = elements.peekBar;
+  peekBarText = elements.peekBarText;
+  if (elements.peekCloseBtn) elements.peekCloseBtn.addEventListener('click', closePeek);
 
   view = new EditorView({
     state: createState(elements.initialCode || ''),
@@ -179,6 +194,49 @@ export function initEditor(elements, callbacks) {
       }
     });
   }
+}
+
+// Shows `code` read-only in place of the model's editor, under a bar reading `label`.
+export function showPeek(label, code) {
+  if (peekView) peekView.destroy();
+  peekView = new EditorView({
+    state: EditorState.create({
+      doc: code,
+      extensions: [
+        basicSetup,
+        EditorState.readOnly.of(true),
+        EditorView.contentAttributes.of({ 'aria-readonly': 'true' }),
+        indentUnit.of(detectIndentUnit(code)),
+        EditorState.tabSize.of(4),
+        openscad(),
+        editorTheme
+      ]
+    }),
+    parent: peekEl
+  });
+  peekBarText.textContent = label;
+  peekBar.hidden = false;
+  peekEl.hidden = false;
+  editorEl.parentElement.classList.add('peeking');
+  setCodePanelOpen(true);
+  if (onResizeCb) onResizeCb();
+}
+
+export function isPeekOpen() {
+  return !!peekView;
+}
+
+// Back to the model's code, exactly as it was left.
+export function closePeek() {
+  if (!peekView) return;
+  peekView.destroy();
+  peekView = null;
+  peekBar.hidden = true;
+  peekEl.hidden = true;
+  editorEl.parentElement.classList.remove('peeking');
+  view.requestMeasure();
+  if (onResizeCb) onResizeCb();
+  if (onPeekCloseCb) onPeekCloseCb();
 }
 
 export function getCode() {

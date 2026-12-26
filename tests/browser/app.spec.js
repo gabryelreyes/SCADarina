@@ -180,3 +180,55 @@ test('Render, View and Help menus: engine choice, full render, stop, hidden pane
   await page.click('#help-close');
   await expect(page.locator('#help-dialog')).toBeHidden();
 });
+
+test('library files can be browsed and read, but not changed', async ({ page }) => {
+  await gotoApp(page);
+  const model = await getCode(page);
+
+  // The file panel switches to the libraries folder, without any action that writes.
+  await page.click('#browserLibrariesBtn');
+  await expect(page.locator('#modelsCurrentPath')).toHaveText('/libraries');
+  await expect(page.locator('#newFolderBtn')).toBeHidden();
+  await expect(page.locator('#modelsUploadBtn')).toBeHidden();
+  await page.locator('#models-list .file-name-label', { hasText: 'goodlib' }).click();
+  await expect(page.locator('#modelsCurrentPath')).toHaveText('/libraries/goodlib');
+  await expect(page.locator('#models-list .file-name-label', { hasText: 'shapes.scad' })).toBeVisible();
+  await expect(page.locator('#models-list .file-actions')).toHaveCount(0);
+
+  // A library file is shown next to the model, not instead of it.
+  await page.locator('#models-list .file-name-label', { hasText: 'shapes.scad' }).click();
+  await expect(page.locator('#peek-bar')).toContainText('goodlib/shapes.scad');
+  await expect(page.locator('#peek-view .cm-content')).toContainText('module rounded_plate');
+  await expect(page.locator('#editor')).toBeHidden();
+  await page.focus('#peek-view .cm-content');
+  await page.keyboard.type('zzz');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('#peek-view .cm-content')).toContainText('// A small library used by the checks.');
+  await expect(page.locator('#peek-view .cm-content')).not.toContainText('zzz');
+  expect(await getCode(page)).toBe(model);
+  await expect(page.locator('#file-title')).not.toHaveClass(/modified/);
+
+  // Parameters and rendering keep acting on the model.
+  const teeth = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^teeth$/ }) });
+  await teeth.locator('input[type=number]').fill('33');
+  expect(await getCode(page)).toContain('teeth = 33;');
+  await expect(page.locator('#peek-view .cm-content')).toContainText('module rounded_plate');
+
+  // Back to the model, and back to the models folder with its actions.
+  await page.click('#peekCloseBtn');
+  await expect(page.locator('#peek-bar')).toBeHidden();
+  await expect(page.locator('#editor .cm-content')).toContainText('teeth = 33;');
+  await expect(page.locator('.cm-editor')).toHaveCount(1);
+  await page.click('#browserModelsBtn');
+  await expect(page.locator('#modelsCurrentPath')).toHaveText('/models');
+  await expect(page.locator('#newFolderBtn')).toBeVisible();
+
+  // Opening a model closes a library file that is still shown.
+  await page.click('#browserLibrariesBtn');
+  await expect(page.locator('#modelsCurrentPath')).toHaveText('/libraries/goodlib'); // where it was left
+  await page.locator('#models-list .file-name-label', { hasText: 'shapes.scad' }).click();
+  await expect(page.locator('#peek-bar')).toBeVisible();
+  await openCode(page, 'other.scad', 'cube(3);\n');
+  await expect(page.locator('#peek-bar')).toBeHidden();
+  await expect(page.locator('#editor .cm-content')).toContainText('cube(3);');
+});

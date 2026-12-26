@@ -153,6 +153,63 @@ class PathTests(unittest.TestCase):
         self.assertNotEqual(request('GET', '/api/models?path=../models_evil')[0], 200)
 
 
+class LibraryTests(unittest.TestCase):
+    """The libraries folder can be looked at, never changed."""
+
+    def listing(self, path=''):
+        status, _, body = request('GET', f'/api/libraries?path={path}')
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def test_folders_and_scad_files_are_listed(self):
+        top = self.listing()
+        self.assertEqual((top['folders'], top['files']), (['brokenlib', 'goodlib'], []))
+        good = self.listing('goodlib')
+        self.assertEqual((good['current'], good['folders'], good['files']), ('goodlib', ['parts'], ['shapes.scad']))
+        self.assertEqual(self.listing('goodlib/parts')['files'], ['peg.scad'])
+
+    def test_a_library_file_can_be_read(self):
+        status, _, body = request('GET', '/api/libraries/file?path=goodlib/parts/peg.scad')
+        self.assertEqual(status, 200, body)
+        data = json.loads(body)
+        self.assertEqual((data['filename'], data['path']), ('peg.scad', 'goodlib/parts/peg.scad'))
+        self.assertIn('module peg(d = 5, h = 10)', data['content'])
+
+    def test_only_scad_files_can_be_read(self):
+        self.assertEqual(request('GET', '/api/libraries/file?path=goodlib/notes.txt')[0], 404)
+        self.assertEqual(request('GET', '/api/libraries/file?path=goodlib')[0], 404)
+        self.assertEqual(request('GET', '/api/libraries/file?path=goodlib/missing.scad')[0], 404)
+        self.assertEqual(request('GET', '/api/libraries?path=missing')[0], 404)
+
+    def test_paths_outside_the_libraries_folder_are_refused(self):
+        for path in ('..', '../models', 'goodlib/../..', '..%5C..%5Cetc'):
+            self.assertEqual(request('GET', f'/api/libraries?path={path}')[0], 400, path)
+        # A leading slash is read as relative to the libraries folder, where there is no "etc".
+        self.assertEqual(request('GET', '/api/libraries?path=%2Fetc')[0], 404)
+        self.assertEqual(request('GET', '/api/libraries/file?path=%2Fetc%2Fpasswd')[0], 404)
+        for path in ('../models/rooted.scad', '../../../../etc/passwd', 'goodlib/../../../../../app/app.py'):
+            status, _, body = request('GET', f'/api/libraries/file?path={path}')
+            self.assertEqual(status, 400, path)
+            self.assertNotIn(b'root:', body)
+
+    def test_links_out_of_the_folder_and_hidden_entries_are_not_shown(self):
+        top = self.listing()
+        self.assertNotIn('outside-folder', top['folders'])
+        self.assertNotIn('outside-link.scad', top['files'])
+        self.assertNotIn('.hidden', top['folders'])
+        status, _, body = request('GET', '/api/libraries/file?path=outside-link.scad')
+        self.assertEqual(status, 400)
+        self.assertNotIn(b'root:', body)
+        self.assertEqual(request('GET', '/api/libraries?path=outside-folder')[0], 400)
+        self.assertEqual(request('GET', '/api/libraries/file?path=.hidden/secret.scad')[0], 404)
+
+    def test_libraries_cannot_be_changed_through_the_app(self):
+        for method in ('POST', 'PUT', 'DELETE'):
+            self.assertEqual(request(method, '/api/libraries?path=goodlib', b'')[0], 405, method)
+            self.assertEqual(request(method, '/api/libraries/file?path=goodlib/shapes.scad', b'')[0], 405, method)
+        self.assertEqual(self.listing('goodlib')['files'], ['shapes.scad'])
+
+
 class CleanupTests(unittest.TestCase):
     def test_no_render_file_is_left_behind(self):
         for code in ('cube(5);\n', 'cube(\n'):
