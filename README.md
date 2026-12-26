@@ -22,7 +22,7 @@ It parses OpenSCAD controls (like you'd see on one of those online generators), 
 - that said: a measuring function, snapping to vertices, with delta readings
 - a rudimentary file browser: you can create folders, upload and delete files, or save your current settings
 - a look into the installed libraries: browse them and read their files next to your model
-- a code editor with OpenSCAD syntax highlighting, suggestions, find and replace, and markers on the lines OpenSCAD complains about
+- a code editor with OpenSCAD syntax highlighting, suggestions, find and replace, code formatting, and markers on the lines OpenSCAD complains about
 - a menu bar (`File`, `Render`, `View`, `Help`), with `preview` and `full render` always one click away
 - an engine log under the viewport that shows what OpenSCAD printed during the last render
 - works on mobile browsers (but I probably have to spend some time improving on that, haha)
@@ -44,6 +44,7 @@ Since **v1.2** you can choose between render engines: `stable` and `nightly` bui
 | Menu | What is in it |
 |---|---|
 | `File` | new model from the built-in template, open a local file, `Save` / `Save as...` to `/models`, export the STL (optionally with a copy in `/models/_export`) |
+| `Edit` | undo, redo, `Format code` |
 | `Render` | preview, full render, stop a running render, choice of the render engine (`stable` / `nightly`) |
 | `View` | show or hide the parameters, the code editor and the engine log; your choice is remembered |
 | `Help` | shortcuts, how parameters are written, about |
@@ -53,6 +54,8 @@ Since **v1.2** you can choose between render engines: `stable` and `nightly` bui
 Syntax highlighting, folding, bracket matching, suggestions for the built-in modules and functions and for your own (`Ctrl+Space`), find and replace (`Ctrl+F`).
 Errors and warnings from OpenSCAD are marked on their line; a problem inside a library file is marked on the `include` / `use` line that pulls the library in.
 The parameter panel follows the code while you type.
+
+`Edit -> Format code` (`Shift+Alt+F`) tidies spacing and indentation with [scadformat](https://github.com/hugheaves/scadformat). Only spacing changes: comments stay where they are, so parameters keep their labels and controls. Formatting is one step to undo. Code with a syntax error is left as it is, and the line is named.
 
 **Library files**
 
@@ -64,6 +67,7 @@ A click on a library file shows it read-only in the code editor. Your model stay
 | `Ctrl+Enter` | preview |
 | `Ctrl+Shift+Enter` | full render |
 | `Ctrl+S` | save to `/models` (asks for a name if the model has none yet) |
+| `Shift+Alt+F` | format code |
 | `Ctrl+Shift+S` | save as |
 
 **Saving**
@@ -102,6 +106,7 @@ Only assignments outside modules and functions are picked up, and everything bel
 - **New Feature:** engine log panel, render timeout (`RENDER_TIMEOUT`), a new render stops the one still running
 - **New Feature:** a template model (`File -> New from template`)
 - **New Feature:** the file panel can show the libraries folder; library files open read-only next to the model
+- **New Feature:** `Edit` menu with undo, redo and `Format code` (scadformat)
 - the parameter panel follows the code while typing; text parameters keep leading zeros; variables inside modules no longer show up as parameters
 - files saved from the UI get the owner of the `models` folder instead of `root`
 - temporary render files are removed again; paths outside `/models` are refused more strictly; status messages are shown as text
@@ -136,7 +141,9 @@ docker compose up -d --build
 
 Access the WebUI at `http://<your-ip>:5343`.
 
-The build bundles the code editor in a Node stage, so building the image needs internet access (Debian packages, the OpenSCAD nightly repository, the npm registry). Once built, nothing is loaded from the internet.
+The build bundles the code editor in a Node stage and downloads the code formatter, so building the image needs internet access (Debian packages, the OpenSCAD nightly repository, the npm registry, the scadformat release on GitHub). Once built, nothing is loaded from the internet.
+
+The formatter is only published for x86-64 Linux. On other platforms (e.g. a Raspberry Pi) the image is built without it: everything else works, `Format code` says that it is not available.
 
 A render that takes longer than `RENDER_TIMEOUT` seconds (default `300`, set in the [docker compose](docker-compose.yml); `0` disables the limit) is stopped. Starting a new render also stops the one that is still running for that browser tab.
 
@@ -186,6 +193,10 @@ This project relies on the following projects:
   - License: [MIT License](https://github.com/codemirror/dev/blob/main/LICENSE)
   - Copyright © 2018-2021 Marijn Haverbeke and others
   - Bundled into the image at build time (see [editor-build](scadarina/editor-build/))
+- [**scadformat**](https://github.com/hugheaves/scadformat)
+  - License: [GPLv2](https://github.com/hugheaves/scadformat/blob/main/LICENSE)
+  - Copyright © 2023 Hugh Eaves
+  - Its released binary is downloaded into the image at build time and run by the backend for `Format code`
 - [**fflate**](https://github.com/101arrowz/fflate)
   - License: [MIT License](https://github.com/101arrowz/fflate/blob/master/LICENSE)
   - Copyright © 2020-2023 Arjun Barrett
