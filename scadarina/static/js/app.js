@@ -29,6 +29,13 @@ import {
   setActiveServerFile
 } from './models.js';
 
+import {
+  initEngineLog,
+  markEngineLogRunning,
+  markEngineLogUnavailable,
+  loadEngineLog
+} from './enginelog.js';
+
 // DOM elements
 const container = document.getElementById('viewport-container');
 const editor = document.getElementById('editor');
@@ -175,7 +182,9 @@ export async function triggerRun(isPreview = false) {
   if (isBusy || isStlMode) return false;
   isBusy = true;
   setStatus(isPreview ? 'generating preview...' : 'rendering full model...', false, true);
+  markEngineLogRunning(isPreview);
   const code = getCode();
+  let logRequested = false;
 
   try {
     const chosenEngine = selectedEngine || 'stable';
@@ -189,6 +198,10 @@ export async function triggerRun(isPreview = false) {
         engine: chosenEngine
       })
     });
+
+    // The engine output is fetched on the side; the render result does not wait for it.
+    logRequested = true;
+    loadEngineLog(res.headers.get('X-Scad-Log-Id'));
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({ error: 'Unknown server error' }));
@@ -218,6 +231,7 @@ export async function triggerRun(isPreview = false) {
     isBusy = false;
     return true;
   } catch (err) {
+    if (!logRequested) markEngineLogUnavailable();
     setStatus('Error: ' + err.message, true, true);
     isBusy = false;
     return false;
@@ -539,6 +553,17 @@ initEditor(
       isFullRenderAvailable = false;
     }
   }
+);
+
+initEngineLog(
+  {
+    panel: document.getElementById('engine-log'),
+    header: document.getElementById('engine-log-header'),
+    summary: document.getElementById('engine-log-summary'),
+    output: document.getElementById('engine-log-output'),
+    resizer: document.getElementById('engine-log-resizer')
+  },
+  { onResize }
 );
 
 // Toggle parameters sidebar

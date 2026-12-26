@@ -329,6 +329,7 @@ gear(
 		</div>
 	</div>
 
+	<div id="main-column">
 	<div id="viewport-container">
 		<div id="viewport-tools">
 			<div class="tool-group">
@@ -367,6 +368,17 @@ gear(
 				<button id="toggleUpAxisBtn" title="toggle up-axis: Z is up / Y is up">Z is up</button>
 			</div>
 		</div>
+	</div>
+
+	<div id="engine-log">
+		<div id="engine-log-resizer" title="drag to resize"></div>
+		<div id="engine-log-header" class="header-bar" role="button" tabindex="0" aria-expanded="false"
+			aria-controls="engine-log-output" title="show or hide what OpenSCAD printed during the last render">
+			<span class="engine-log-title"><span class="engine-log-chevron"></span>| engine log</span>
+			<span id="engine-log-summary"><span class="engine-log-details">no render yet</span></span>
+		</div>
+		<div id="engine-log-output" tabindex="0"><div class="log-dim">no render yet.</div></div>
+	</div>
 	</div>
 
 	<script type="module" src="/static/js/app.js"></script>

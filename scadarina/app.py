@@ -1,8 +1,11 @@
 import os
 import re
 import subprocess
+import threading
+import time
 import uuid
 import json
+from collections import OrderedDict
 from flask import Flask, request, jsonify, send_file, render_template, send_from_directory
 
 APP_VERSION = "1.2"
@@ -251,6 +254,36 @@ def parse_diagnostics(output, scad_name, limit=15):
             break
     return diagnostics
 
+# Engine output of the latest renders, kept in memory so the UI can fetch it by id.
+# The render response body is the STL itself and a log is too long for a header.
+RENDER_LOG_KEEP = 32
+RENDER_LOG_MAX_CHARS = 200_000
+render_logs = OrderedDict()
+render_logs_lock = threading.Lock()
+
+def clip_log(text, limit=RENDER_LOG_MAX_CHARS):
+    """Shorten a very long log, keeping its start and (mostly) its end."""
+    if len(text) <= limit:
+        return text
+    head = limit // 4
+    tail = limit - head
+    omitted = len(text) - limit
+    return f"{text[:head]}\n... [{omitted} characters omitted] ...\n{text[-tail:]}"
+
+def store_render_log(task_id, entry):
+    with render_logs_lock:
+        render_logs[task_id] = entry
+        while len(render_logs) > RENDER_LOG_KEEP:
+            render_logs.popitem(last=False)
+
+@app.route('/render/log/<task_id>', methods=['GET'])
+def render_log(task_id):
+    with render_logs_lock:
+        entry = render_logs.get(task_id)
+    if entry is None:
+        return jsonify({'error': 'Log not found'}), 404
+    return jsonify(entry)
+
 @app.route('/render', methods=['POST'])
 def render_scad():
     data = request.get_json() or {}
@@ -283,7 +316,9 @@ def render_scad():
             "-D", "$fn=12"
         ])
 
+    started = time.monotonic()
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    seconds = time.monotonic() - started
 
     if os.path.exists(scad_path):
         os.remove(scad_path)
@@ -291,11 +326,32 @@ def render_scad():
     stl_generated = os.path.exists(stl_path) and os.path.getsize(stl_path) > 0
     diagnostics = parse_diagnostics(result.stderr, os.path.basename(scad_path))
 
+    # The temporary file names mean nothing to the user: show them as model.scad / model.stl.
+    # OpenSCAD prints them bare, absolute or relative (../tmp/...), so the whole path goes.
+    def readable(text):
+        for path, name in ((scad_path, 'model.scad'), (stl_path, 'model.stl')):
+            text = re.sub(r'[^\s\'"]*' + re.escape(os.path.basename(path)), name, text)
+        return text
+
+    output = '\n'.join(part.strip('\n') for part in (result.stdout, result.stderr) if part.strip())
+    store_render_log(task_id, {
+        'command': readable(' '.join(cmd)),
+        'engine': os.path.basename(cmd[0]),
+        'preview': bool(is_preview),
+        'exitCode': result.returncode,
+        'seconds': round(seconds, 2),
+        'success': stl_generated,
+        'log': clip_log(readable(output)),
+    })
+
     if not stl_generated:
         err_msg = result.stderr.strip() or result.stdout.strip() or 'OpenSCAD failed to generate STL'
-        return jsonify({'error': err_msg, 'diagnostics': diagnostics}), 500
+        response = jsonify({'error': err_msg, 'diagnostics': diagnostics})
+        response.headers['X-Scad-Log-Id'] = task_id
+        return response, 500
 
     response = send_file(stl_path, mimetype='application/sla', as_attachment=False)
+    response.headers['X-Scad-Log-Id'] = task_id
     if diagnostics:
         # The body is the STL itself, so warnings travel in a header (JSON, ASCII-escaped).
         response.headers['X-Scad-Diagnostics'] = json.dumps(diagnostics)

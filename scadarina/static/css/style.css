@@ -733,12 +733,160 @@ input[type="checkbox"]:checked::after {
   font-weight: 700;
 }
 
+/* viewport on top, engine log docked below it */
+#main-column {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 #viewport-container {
   flex: 1;
+  min-height: 0;
   position: relative;
   background: #1e1e1e;
-  height: 100vh;
   overflow: hidden;
+}
+
+#engine-log {
+  --engine-log-height: 220px;
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #1e1e1e;
+  border-top: 1px solid #333333;
+}
+
+#engine-log.open {
+  height: var(--engine-log-height);
+  max-height: calc(100vh - 160px);
+}
+
+#engine-log-resizer {
+  display: none;
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 15;
+  user-select: none;
+}
+
+#engine-log.open #engine-log-resizer {
+  display: block;
+}
+
+#engine-log-resizer:hover,
+#engine-log-resizer.resizing {
+  background: #f09c2a;
+}
+
+#engine-log-header {
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+#engine-log-header:hover,
+#engine-log-header:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+
+#engine-log-header:focus-visible .engine-log-title {
+  color: #f09c2a;
+}
+
+.engine-log-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.engine-log-chevron {
+  width: 10px;
+  height: 10px;
+  background-color: currentColor;
+  -webkit-mask: url("/svg/chevronUp.svg") center / contain no-repeat;
+  mask: url("/svg/chevronUp.svg") center / contain no-repeat;
+}
+
+#engine-log.open .engine-log-chevron {
+  -webkit-mask-image: url("/svg/chevronDown.svg");
+  mask-image: url("/svg/chevronDown.svg");
+}
+
+#engine-log-summary {
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  white-space: nowrap;
+  font-family: monospace;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #888888;
+}
+
+.engine-log-details {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engine-log-problems {
+  flex-shrink: 0;
+}
+
+#engine-log-output {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: auto;
+  padding: 4px 12px 8px;
+  background: #1a1a1a;
+  border-top: 1px solid #333333;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #d0d0d0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+#engine-log-output:focus-visible {
+  outline: 1px solid #f09c2a;
+  outline-offset: -1px;
+}
+
+#engine-log.open #engine-log-output {
+  display: block;
+}
+
+#engine-log .log-error {
+  color: #ff3b30;
+}
+
+#engine-log .log-warning {
+  color: #f09c2a;
+}
+
+#engine-log .log-echo {
+  color: #ffffff;
+}
+
+#engine-log .log-dim {
+  color: #888888;
 }
 
 #main-toolbar {
