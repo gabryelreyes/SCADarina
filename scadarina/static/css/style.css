@@ -1118,12 +1118,6 @@ input[type="checkbox"]:checked::after {
   height: 100%;
 }
 
-.header-hint {
-  font-weight: 400;
-  color: #888888;
-  cursor: help;
-}
-
 /* dot after the file name while the code has unsaved changes */
 #file-title.modified::after {
   content: ' \25CF';
@@ -1260,4 +1254,76 @@ input[type="file"] {
   padding: 0 8px;
   font-size: 11px;
   font-weight: 700;
+}
+
+/* Help dialogs */
+#help-dialog {
+  margin: auto;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  padding: 0;
+  background: #1e1e1e;
+  color: #e6e6e6;
+  border: 1px solid #3d3d3d;
+  border-top: 2px solid #f09c2a;
+  border-radius: 4px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#help-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+#help-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid #282828;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #aaaaaa;
+}
+
+#help-body {
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#help-body a {
+  color: #f09c2a;
+}
+
+.help-lead {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.help-note {
+  color: #888888;
+}
+
+.help-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.help-table td {
+  padding: 4px 8px 4px 0;
+  vertical-align: top;
+  border-bottom: 1px solid #282828;
+}
+
+.help-table code {
+  font-family: Consolas, monospace;
+  color: #f09c2a;
+  white-space: nowrap;
 }

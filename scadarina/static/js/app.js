@@ -48,6 +48,7 @@ import {
 } from './enginelog.js';
 
 import { initMenuBar } from './menus.js';
+import { initHelp, showHelp } from './help.js';
 
 // DOM elements
 const container = document.getElementById('viewport-container');
@@ -835,8 +836,18 @@ menuBar = initMenuBar(document.getElementById('menu-bar'), [
       { type: 'check', id: 'view-code', label: 'Code editor', checked: isCodePanelOpen, action: () => setCodeEditorOpen(!isCodePanelOpen()) },
       { type: 'check', id: 'view-engine-log', label: 'Engine log', checked: isEngineLogOpen, action: () => setEngineLogOpen(!isEngineLogOpen()) }
     ]
+  },
+  {
+    id: 'help',
+    label: 'Help',
+    items: [
+      { type: 'item', id: 'help-shortcuts', label: 'Shortcuts', action: () => showHelp('shortcuts') },
+      { type: 'item', id: 'help-parameters', label: 'Parameter syntax', action: () => showHelp('parameters') },
+      { type: 'item', id: 'help-about', label: 'About', action: () => showHelp('about') }
+    ]
   }
 ]);
+initHelp();
 
 // Panels start the way they were left.
 if (loadSetting(STORAGE_KEY_VIEW_PARAMETERS) === '0') setParametersPanelOpen(false);

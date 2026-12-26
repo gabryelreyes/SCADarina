@@ -108,7 +108,7 @@ test('File -> New from template fills the parameter panel, which follows typing'
   await waitForStatus(page, /Saved from-template\.scad/);
 });
 
-test('Render and View menus: engine choice, full render, stop, hidden panel', async ({ page }) => {
+test('Render, View and Help menus: engine choice, full render, stop, hidden panel, about', async ({ page }) => {
   await gotoApp(page);
   await page.click('[data-menu="render"]');
   await expect(page.locator('[data-item="render-stop"]')).toBeDisabled(); // nothing is rendering
@@ -136,4 +136,15 @@ test('Render and View menus: engine choice, full render, stop, hidden panel', as
   await expect(page.locator('[data-item="view-parameters"]')).toHaveAttribute('aria-checked', 'false');
   await page.click('[data-item="view-parameters"]');
   await expect(page.locator('#sidebar-left')).not.toHaveClass(/collapsed/);
+
+  // Help: the dialogs open and close; About names the version and the project.
+  await menu(page, 'help', 'help-shortcuts');
+  await expect(page.locator('#help-dialog')).toContainText('Ctrl+Shift+Enter');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#help-dialog')).toBeHidden();
+  await menu(page, 'help', 'help-about');
+  await expect(page.locator('#help-dialog')).toContainText('SCADarina 1.2');
+  await expect(page.locator('#help-dialog a')).toHaveAttribute('href', 'https://github.com/CameraRick/SCADarina');
+  await page.click('#help-close');
+  await expect(page.locator('#help-dialog')).toBeHidden();
 });

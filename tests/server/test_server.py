@@ -65,6 +65,10 @@ class PageTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreater(len(body), 100_000)
 
+    def test_version(self):
+        status, _, body = request('GET', '/api/version')
+        self.assertEqual((status, json.loads(body)), (200, {'version': '1.2'}))
+
 
 class RenderTests(unittest.TestCase):
     def test_small_model_renders_on_both_engines(self):

@@ -29,6 +29,14 @@
 		<input type="file" id="fileInput" accept=".scad,.stl,.obj,.3mf">
 	</div>
 
+	<dialog id="help-dialog" aria-labelledby="help-title">
+		<div id="help-header">
+			<span id="help-title"></span>
+			<button id="help-close" type="button">close</button>
+		</div>
+		<div id="help-body"></div>
+	</dialog>
+
 	<div id="sidebar-left">
 		<div id="sidebar-params">
 			<div class="header-bar">
@@ -74,8 +82,6 @@
 		<div id="sidebar-right-resizer" title="drag to resize code editor"></div>
 		<div class="header-bar">
 			<span>| OpenSCAD Code</span>
-			<span class="header-hint"
-				title="Ctrl+Enter: preview&#10;Ctrl+Shift+Enter: full render&#10;Ctrl+S: save&#10;Ctrl+Shift+S: save as&#10;Ctrl+F: find and replace&#10;Ctrl+Space: suggestions&#10;Tab / Shift+Tab: indent (Esc, then Tab to leave the editor)">shortcuts</span>
 		</div>
 		<div id="draft-bar" hidden>
 			<span id="draft-bar-text"></span>

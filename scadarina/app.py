@@ -89,6 +89,10 @@ for leftover in os.listdir(UPLOAD_DIR):
 def index():
     return send_from_directory(STATIC_DIR, 'index.html')
 
+@app.route('/api/version')
+def version():
+    return jsonify({'version': APP_VERSION})
+
 @app.route('/favicon.ico')
 def favicon():
     return send_from_directory(
