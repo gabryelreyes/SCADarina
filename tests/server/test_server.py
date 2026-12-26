@@ -141,6 +141,14 @@ class PathTests(unittest.TestCase):
         self.assertNotEqual(status, 200)
         self.assertFalse(self.exists('/app/x.scad'))
 
+    def test_the_models_folder_itself_cannot_be_deleted_or_renamed(self):
+        post_json('/api/models', {'filename': 'keep-me', 'code': 'cube(1);'})
+        for path in ('.', './', 'sub/..'):
+            self.assertEqual(request('DELETE', f'/api/models/item?path={path}')[0], 400, path)
+            status, _, _ = post_json('/api/models/rename', {'oldPath': path, 'newName': 'gone'})
+            self.assertEqual(status, 400, path)
+        self.assertTrue(self.exists('/app/models/keep-me.scad'))
+
     def test_listing_a_sibling_folder_is_refused(self):
         self.assertNotEqual(request('GET', '/api/models?path=../models_evil')[0], 200)
 

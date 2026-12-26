@@ -121,6 +121,10 @@ def get_safe_path(rel_path):
         raise ValueError("Invalid path")
     return full_path
 
+def is_models_root(path):
+    """True for the models folder itself, which get_safe_path lets through for listing."""
+    return os.path.abspath(path) == os.path.abspath(MODELS_DIR)
+
 @app.route('/api/models', methods=['GET'])
 def list_models():
     folder = request.args.get('path', '').strip()
@@ -256,6 +260,8 @@ def rename_model_item():
         return jsonify({'error': 'Path and new name required'}), 400
     try:
         old_path = get_safe_path(old_rel)
+        if is_models_root(old_path):
+            return jsonify({'error': 'The models folder itself cannot be renamed'}), 400
         if not os.path.exists(old_path):
             return jsonify({'error': 'Item not found'}), 404
         parent_dir = os.path.dirname(old_path)
@@ -272,6 +278,8 @@ def delete_model_item():
         return jsonify({'error': 'Path required'}), 400
     try:
         target_path = get_safe_path(rel_path)
+        if is_models_root(target_path):
+            return jsonify({'error': 'The models folder itself cannot be deleted'}), 400
         if not os.path.exists(target_path):
             return jsonify({'error': 'Item not found'}), 404
         if os.path.isdir(target_path):
