@@ -4,3 +4,7 @@ scadarina/models/*
 !scadarina/models/README.md
 scadarina/libraries/*
 !scadarina/libraries/README.md
+
+# Local leftovers of the editor bundle build (the Dockerfile builds it inside the image)
+scadarina/editor-build/node_modules/
+scadarina/editor-build/codemirror.bundle.js

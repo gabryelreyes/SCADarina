@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import uuid
 import json
@@ -216,6 +217,31 @@ def save_exported_stl():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+DIAGNOSTIC_RE = re.compile(r'^(ERROR|WARNING|DEPRECATED):\s*(.*?)(?:,?\s+in file (.*?), line (\d+))?\s*$')
+
+def parse_diagnostics(output, scad_name, limit=15):
+    """Extract OpenSCAD messages that point at a line of the submitted code.
+
+    Messages about other files (included libraries) are left out: their line
+    numbers do not refer to the code in the editor.
+    """
+    diagnostics = []
+    for raw in output.splitlines():
+        match = DIAGNOSTIC_RE.match(raw.strip())
+        if not match:
+            continue
+        level, message, file_ref, line_no = match.groups()
+        if not line_no or os.path.basename(file_ref or '') not in ('', scad_name):
+            continue
+        diagnostics.append({
+            'line': int(line_no),
+            'severity': 'error' if level == 'ERROR' else 'warning',
+            'message': (message or level)[:200],
+        })
+        if len(diagnostics) >= limit:
+            break
+    return diagnostics
+
 @app.route('/render', methods=['POST'])
 def render_scad():
     data = request.get_json() or {}
@@ -254,12 +280,17 @@ def render_scad():
         os.remove(scad_path)
 
     stl_generated = os.path.exists(stl_path) and os.path.getsize(stl_path) > 0
+    diagnostics = parse_diagnostics(result.stderr, os.path.basename(scad_path))
 
     if not stl_generated:
         err_msg = result.stderr.strip() or result.stdout.strip() or 'OpenSCAD failed to generate STL'
-        return jsonify({'error': err_msg}), 500
+        return jsonify({'error': err_msg, 'diagnostics': diagnostics}), 500
 
-    return send_file(stl_path, mimetype='application/sla', as_attachment=False)
+    response = send_file(stl_path, mimetype='application/sla', as_attachment=False)
+    if diagnostics:
+        # The body is the STL itself, so warnings travel in a header (JSON, ASCII-escaped).
+        response.headers['X-Scad-Diagnostics'] = json.dumps(diagnostics)
+    return response
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000)

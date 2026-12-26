@@ -15,6 +15,7 @@ import {
   getCode,
   setCode,
   getCurrentParameters,
+  setEditorDiagnostics,
   setStlMode as setEditorStlMode
 } from './editor.js';
 
@@ -27,6 +28,7 @@ import {
 // DOM elements
 const container = document.getElementById('viewport-container');
 const editor = document.getElementById('editor');
+const defaultCode = document.getElementById('default-code');
 const controlsContainer = document.getElementById('controls-container');
 const modelsList = document.getElementById('models-list');
 const downloadBtn = document.getElementById('downloadBtn');
@@ -42,7 +44,6 @@ const toggleCodeBtn = document.getElementById('toggleCodeBtn');
 const toggleParamsBtn = document.getElementById('toggleParamsBtn');
 const sidebarRight = document.getElementById('sidebar-right');
 const sidebarRightResizer = document.getElementById('sidebar-right-resizer');
-const editorGutter = document.getElementById('editor-gutter');
 const sidebarLeft = document.getElementById('sidebar-left');
 const sidebarParams = document.getElementById('sidebar-params');
 const sidebarLeftResizer = document.getElementById('sidebar-left-resizer');
@@ -138,6 +139,12 @@ export function setStlMode(enabled, fileFormat = '3D') {
   setEditorStlMode(enabled, fileFormat);
 }
 
+// Marks the lines OpenSCAD complained about, unless the code changed while it was rendering.
+function showDiagnostics(renderedCode, diagnostics) {
+  if (getCode() !== renderedCode) return;
+  setEditorDiagnostics(Array.isArray(diagnostics) ? diagnostics : []);
+}
+
 export async function triggerRun(isPreview = false) {
   if (isBusy || isStlMode) return false;
   isBusy = true;
@@ -159,8 +166,17 @@ export async function triggerRun(isPreview = false) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({ error: 'Unknown server error' }));
+      showDiagnostics(code, errData.diagnostics);
       throw new Error(errData.error || 'Server error');
     }
+
+    let warnings = [];
+    try {
+      warnings = JSON.parse(res.headers.get('X-Scad-Diagnostics') || '[]');
+    } catch (e) {
+      warnings = [];
+    }
+    showDiagnostics(code, warnings);
 
     latestStlBlob = await res.blob();
     const buffer = await latestStlBlob.arrayBuffer();
@@ -379,6 +395,28 @@ fileInput.addEventListener('change', (e) => {
   reader.readAsText(file);
 });
 
+// Keyboard shortcuts, active wherever the focus is:
+// Ctrl/Cmd+S save to /models, Ctrl/Cmd+Enter preview, Ctrl/Cmd+Shift+Enter full render.
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const key = (e.key || '').toLowerCase();
+  const isSave = key === 's' && !e.shiftKey;
+  if (!isSave && key !== 'enter') return;
+
+  // Capture phase: keep the browser's save dialog and the editor's own Ctrl+Enter out of it.
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat || isStlMode) return;
+
+  if (isSave) {
+    saveServerBtn.click();
+    return;
+  }
+  parseParameters();
+  isFullRenderAvailable = false;
+  triggerRun(!e.shiftKey);
+}, true);
+
 // App Initialization
 initViewer({
   container,
@@ -398,7 +436,7 @@ initViewer({
 initEditor(
   {
     editor,
-    editorGutter,
+    initialCode: defaultCode ? defaultCode.value : '',
     controlsContainer,
     toggleCodeBtn,
     sidebarRight,
@@ -500,6 +538,9 @@ function initTooltips() {
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest('[title], [data-tooltip]');
     if (!el) return;
+    // The code editor replaces its own elements (fold markers etc.) while they are
+    // hovered, which would leave this tooltip stuck. It keeps native tooltips instead.
+    if (el.closest('.cm-editor')) return;
 
     if (el.hasAttribute('title')) {
       const text = el.getAttribute('title');

@@ -12,7 +12,8 @@
       "imports": {
         "three": "/static/js/vendor/three.module.js",
         "three/addons/": "/static/js/vendor/",
-        "fflate": "/static/js/vendor/libs/fflate.module.js"
+        "fflate": "/static/js/vendor/libs/fflate.module.js",
+        "codemirror": "/static/js/vendor/codemirror.bundle.js"
       }
     }
   </script>
@@ -24,11 +25,11 @@
 			<div class="toolbar-group-left">
 				<label class="btn" title="choose a local SCAD, STL, OBJ, or 3MF file">open file<input type="file"
 						id="fileInput" accept=".scad,.stl,.obj,.3mf"></label>
-				<button id="saveServerBtn" title="save editor contents as a new .scad file to the server">save to
+				<button id="saveServerBtn" title="save editor contents as a new .scad file to the server (Ctrl+S)">save to
 					/models</button>
 			</div>
 			<div class="toolbar-group-right">
-				<button id="renderBtn" title="compile OpenSCAD code for full quality">full
+				<button id="renderBtn" title="compile OpenSCAD code for full quality (Ctrl+Shift+Enter)">full
 					render</button>
 				<button id="downloadBtn" title="download current geometry as binary STL file">export STL</button>
 			</div>
@@ -110,10 +111,13 @@
 		<div id="sidebar-right-resizer" title="drag to resize code editor"></div>
 		<div class="header-bar">
 			<span>| OpenSCAD Code</span>
+			<span class="header-hint"
+				title="Ctrl+Enter: preview&#10;Ctrl+Shift+Enter: full render&#10;Ctrl+S: save to /models&#10;Ctrl+F: find and replace&#10;Ctrl+Space: suggestions&#10;Tab / Shift+Tab: indent (Esc, then Tab to leave the editor)">shortcuts</span>
 		</div>
 		<div id="editor-container">
-			<div id="editor-gutter"></div>
-			<textarea id="editor" spellcheck="false">// teeth count
+			<div id="editor"></div>
+			<!-- model shown on first load; app.js hands it to the editor -->
+			<textarea id="default-code" hidden>// teeth count
 teeth = 69; // [10:1:300]
 
 // inner diameter
