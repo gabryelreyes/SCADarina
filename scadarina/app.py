@@ -29,6 +29,58 @@ def remove_quietly(path):
         pass
 
 
+def models_owner():
+    """The (uid, gid) that entries in the models folder should have, or None to leave them alone.
+
+    The app runs as root inside the container, so everything it creates would belong to
+    root and the user could not edit or delete it from outside. Only when the models
+    folder itself belongs to somebody else is there an owner to hand things to.
+    """
+    try:
+        if os.geteuid() != 0:
+            return None
+        info = os.stat(MODELS_DIR)
+    except (AttributeError, OSError):
+        return None
+    if info.st_uid == 0:
+        return None
+    return info.st_uid, info.st_gid
+
+
+def give_to(path, owner):
+    """Hands one root-owned entry to `owner`. Links are never followed; failures are ignored."""
+    try:
+        if os.lstat(path).st_uid == 0:
+            os.chown(path, owner[0], owner[1], follow_symlinks=False)
+    except OSError:
+        pass
+
+
+def adopt_owner(path):
+    """Gives something the app just created the owner of the models folder,
+    together with the folders that were created above it on the way."""
+    owner = models_owner()
+    if not owner:
+        return
+    root = os.path.abspath(MODELS_DIR)
+    path = os.path.abspath(path)
+    while path != root and path.startswith(root + os.sep):
+        give_to(path, owner)
+        path = os.path.dirname(path)
+
+
+def adopt_existing():
+    """Start-up pass: entries left behind as root by earlier versions get the same owner."""
+    owner = models_owner()
+    if not owner:
+        return
+    for folder, dirnames, filenames in os.walk(MODELS_DIR, followlinks=False):
+        for name in dirnames + filenames:
+            give_to(os.path.join(folder, name), owner)
+
+
+adopt_existing()
+
 # Render files of a previous run that was stopped half-way are of no use any more.
 for leftover in os.listdir(UPLOAD_DIR):
     remove_quietly(os.path.join(UPLOAD_DIR, leftover))
@@ -118,6 +170,7 @@ def save_model_file():
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
         with open(dest_path, 'w', encoding='utf-8') as f:
             f.write(code)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': os.path.basename(dest_path), 'path': rel_path})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -169,6 +222,7 @@ def upload_to_folder():
         os.makedirs(target_dir, exist_ok=True)
         dest_path = os.path.join(target_dir, os.path.basename(filename))
         file.save(dest_path)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': os.path.basename(filename)})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -184,6 +238,7 @@ def create_model_folder():
         parent_dir = get_safe_path(folder)
         new_dir = os.path.join(parent_dir, os.path.basename(name))
         os.makedirs(new_dir, exist_ok=True)
+        adopt_owner(new_dir)
         return jsonify({'success': True, 'name': os.path.basename(name)})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -242,6 +297,7 @@ def save_exported_stl():
 
     try:
         file.save(dest_path)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': safe_name})
     except Exception as e:
         return jsonify({'error': str(e)}), 500

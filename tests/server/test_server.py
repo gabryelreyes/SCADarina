@@ -34,6 +34,20 @@ def render(code, engine='stable', preview=True):
     })
 
 
+def upload(path, filename, content, fields=None):
+    """Posts a file as a browser form would."""
+    boundary = uuid.uuid4().hex
+    parts = []
+    for name, value in (fields or {}).items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        'Content-Type: application/octet-stream\r\n\r\n'.encode() + content + b'\r\n'
+    )
+    parts.append(f'--{boundary}--\r\n'.encode())
+    return request('POST', path, b''.join(parts), {'Content-Type': f'multipart/form-data; boundary={boundary}'})
+
+
 def in_container(shell_command):
     """Runs a shell command inside the app's container and returns what it printed."""
     return subprocess.run(
@@ -128,6 +142,37 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(int(headers['Content-Length']), len(body))
         self.assertTrue(body.startswith(b'solid'))
         self.assertTrue(body.rstrip().endswith(b'endsolid OpenSCAD_Model'))
+
+
+class OwnershipTests(unittest.TestCase):
+    """The app runs as root; what it writes must belong to whoever owns the models folder."""
+
+    def setUp(self):
+        self.root = os.environ.get('SCADARINA_MODELS_DIR')
+        if not self.root:
+            self.skipTest('SCADARINA_MODELS_DIR is not set (tests/run.sh sets it)')
+        self.owner = os.stat(self.root).st_uid
+
+    def owner_of(self, rel):
+        return os.lstat(os.path.join(self.root, rel)).st_uid
+
+    def test_saved_file_and_new_folders_belong_to_the_folder_owner(self):
+        self.assertEqual(post_json('/api/models', {'filename': 'own/deeper/file', 'code': 'x'})[0], 200)
+        for rel in ('own', 'own/deeper', 'own/deeper/file.scad'):
+            self.assertEqual(self.owner_of(rel), self.owner, rel)
+
+    def test_new_folder_and_stl_copy_belong_to_the_folder_owner(self):
+        self.assertEqual(post_json('/api/models/folder', {'path': '', 'name': 'made'})[0], 200)
+        self.assertEqual(upload('/api/models/export', 'copy.stl', b'solid x\nendsolid x\n')[0], 200)
+        self.assertEqual(upload('/api/models/upload', 'up.scad', b'cube(1);', {'path': 'uploads/new'})[0], 200)
+        for rel in ('made', '_export', '_export/copy.stl', 'uploads', 'uploads/new', 'uploads/new/up.scad'):
+            self.assertEqual(self.owner_of(rel), self.owner, rel)
+
+    def test_root_owned_entries_are_adopted_at_start_up(self):
+        self.assertEqual(self.owner_of('rooted.scad'), self.owner)
+
+    def test_symlink_target_outside_the_folder_keeps_its_owner(self):
+        self.assertEqual(in_container('stat -c %u /etc/passwd').strip(), '0')
 
 
 if __name__ == '__main__':
