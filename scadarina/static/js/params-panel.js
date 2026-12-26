@@ -221,9 +221,14 @@ function buildItem(param) {
   return item;
 }
 
-// Reads the code in the editor and redraws the panel.
+// Reads the code in the editor and redraws the panel. Groups that were open stay
+// open and the panel keeps its scroll position.
 export function refreshParameters() {
   if (meshMode || !container) return;
+  const openTitles = new Set(
+    [...container.querySelectorAll('details.param-group[open] > summary')].map((el) => el.textContent)
+  );
+  const scrollTop = container.scrollTop;
   const { groups, color } = parseParameters(getCode());
   currentParameters = {};
 
@@ -241,6 +246,7 @@ export function refreshParameters() {
     }
     const details = document.createElement('details');
     details.className = 'param-group';
+    details.open = openTitles.has(group.title);
     const summary = document.createElement('summary');
     summary.className = 'param-group-summary';
     summary.textContent = group.title;
@@ -255,6 +261,7 @@ export function refreshParameters() {
     showNotice('no parameters detected.');
   } else {
     container.replaceChildren(...nodes);
+    container.scrollTop = scrollTop;
   }
   if (color && onColorChange) onColorChange(color);
 }

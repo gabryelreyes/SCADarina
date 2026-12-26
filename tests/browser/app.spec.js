@@ -55,3 +55,20 @@ test('an error gets a marker that clears when its line is edited', async ({ page
   await page.locator('.cm-lint-marker-warning').hover();
   await expect(page.locator('.cm-tooltip-lint')).toContainText('brokenlib/broken.scad line 3');
 });
+
+test('the parameter panel follows typing without leaving the editor', async ({ page }) => {
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await openCode(page, 'live.scad', '/* [Size] */\n// size\nsize = 10;\ncube(size);\n');
+  const items = page.locator('#controls-container .param-item');
+  await expect(items).toHaveCount(1);
+  await page.click('#controls-container summary'); // open the group
+
+  await page.focus('.cm-content');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('/* [Extra] */\nheight = 5;\n');
+  await expect(items).toHaveCount(2);
+  await expect(page.locator('.cm-content')).toBeFocused();
+  // The group that was open is still open, the new one starts closed.
+  await expect(page.locator('#controls-container details[open] summary')).toHaveText(['Size']);
+});

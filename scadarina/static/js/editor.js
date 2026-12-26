@@ -19,6 +19,9 @@ let sidebarRightResizer = null;
 
 let onResizeCb = null;
 let onCodeBlurCb = null;
+let onCodeIdleCb = null;
+let idleTimer = null;
+const IDLE_DELAY_MS = 500;
 
 // Saved-state tracking: the document as last loaded or saved, and whether the
 // user has edited the code by hand since then (parameter widgets do not count).
@@ -82,7 +85,10 @@ function createState(doc) {
       editorTheme,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
-          if (!applyingParamEdit) editedByHand = true;
+          if (!applyingParamEdit) {
+            editedByHand = true;
+            scheduleIdle();
+          }
           dropEditedDiagnostics(update);
           notifyCodeChange();
         }
@@ -111,6 +117,16 @@ function dropEditedDiagnostics(update) {
   if (dropped) update.view.dispatch(setDiagnostics(state, kept));
 }
 
+// Calls onCodeIdle once typing has paused. Values set through the parameter panel
+// and freshly loaded code do not count: the panel is already up to date then.
+function scheduleIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (onCodeIdleCb) onCodeIdleCb();
+  }, IDLE_DELAY_MS);
+}
+
 function notifyCodeChange() {
   changeListeners.forEach((listener) => listener());
 }
@@ -126,6 +142,7 @@ export function initEditor(elements, callbacks) {
 
   onResizeCb = callbacks.onResize;
   onCodeBlurCb = callbacks.onCodeBlur;
+  onCodeIdleCb = callbacks.onCodeIdle;
 
   view = new EditorView({
     state: createState(elements.initialCode || ''),
@@ -183,6 +200,8 @@ export function getCode() {
 
 // Loads new content as a fresh document: undo history and error markers start over.
 export function setCode(newCode) {
+  clearTimeout(idleTimer);
+  idleTimer = null;
   view.setState(createState(newCode));
   markCodeSaved();
 }

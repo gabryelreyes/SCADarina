@@ -602,7 +602,9 @@ initEditor(
       if (isStlMode) return;
       isFullRenderAvailable = false;
       refreshParameters();
-    }
+    },
+    // The panel follows the code while it is typed. No render starts from this.
+    onCodeIdle: refreshParameters
   }
 );
 
