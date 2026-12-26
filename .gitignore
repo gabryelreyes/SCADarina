@@ -8,3 +8,11 @@ scadarina/libraries/*
 # Local leftovers of the editor bundle build (the Dockerfile builds it inside the image)
 scadarina/editor-build/node_modules/
 scadarina/editor-build/codemirror.bundle.js
+
+# Browser checks (tests/run.sh installs these inside a container, or locally with SCADARINA_TEST_NATIVE_NODE=1)
+tests/browser/node_modules/
+tests/browser/test-results/
+tests/browser/playwright-report/
+
+# Python cache files
+__pycache__/

@@ -21,9 +21,77 @@ UPLOAD_DIR = "/tmp/scad_work"
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def models_owner():
+    """The (uid, gid) that entries in the models folder should have, or None to leave them alone.
+
+    The app runs as root inside the container, so everything it creates would belong to
+    root and the user could not edit or delete it from outside. Only when the models
+    folder itself belongs to somebody else is there an owner to hand things to.
+    """
+    try:
+        if os.geteuid() != 0:
+            return None
+        info = os.stat(MODELS_DIR)
+    except (AttributeError, OSError):
+        return None
+    if info.st_uid == 0:
+        return None
+    return info.st_uid, info.st_gid
+
+
+def give_to(path, owner):
+    """Hands one root-owned entry to `owner`. Links are never followed; failures are ignored."""
+    try:
+        if os.lstat(path).st_uid == 0:
+            os.chown(path, owner[0], owner[1], follow_symlinks=False)
+    except OSError:
+        pass
+
+
+def adopt_owner(path):
+    """Gives something the app just created the owner of the models folder,
+    together with the folders that were created above it on the way."""
+    owner = models_owner()
+    if not owner:
+        return
+    root = os.path.abspath(MODELS_DIR)
+    path = os.path.abspath(path)
+    while path != root and path.startswith(root + os.sep):
+        give_to(path, owner)
+        path = os.path.dirname(path)
+
+
+def adopt_existing():
+    """Start-up pass: entries left behind as root by earlier versions get the same owner."""
+    owner = models_owner()
+    if not owner:
+        return
+    for folder, dirnames, filenames in os.walk(MODELS_DIR, followlinks=False):
+        for name in dirnames + filenames:
+            give_to(os.path.join(folder, name), owner)
+
+
+adopt_existing()
+
+# Render files of a previous run that was stopped half-way are of no use any more.
+for leftover in os.listdir(UPLOAD_DIR):
+    remove_quietly(os.path.join(UPLOAD_DIR, leftover))
+
 @app.route('/')
 def index():
     return send_from_directory(STATIC_DIR, 'index.html')
+
+@app.route('/api/version')
+def version():
+    return jsonify({'version': APP_VERSION})
 
 @app.route('/favicon.ico')
 def favicon():
@@ -43,11 +111,19 @@ def serve_svg(filename):
     )
 
 def get_safe_path(rel_path):
-    rel_path = rel_path.strip().lstrip('/\\')
-    full_path = os.path.abspath(os.path.join(MODELS_DIR, rel_path))
-    if not full_path.startswith(os.path.abspath(MODELS_DIR)):
+    """Returns the absolute path for a path inside the models folder, or raises ValueError."""
+    rel_path = rel_path.strip().replace('\\', '/').lstrip('/')
+    root = os.path.abspath(MODELS_DIR)
+    full_path = os.path.abspath(os.path.join(root, rel_path))
+    # The folder itself or something below it. A plain prefix check would also
+    # accept a sibling such as /app/models_backup.
+    if full_path != root and not full_path.startswith(root + os.sep):
         raise ValueError("Invalid path")
     return full_path
+
+def is_models_root(path):
+    """True for the models folder itself, which get_safe_path lets through for listing."""
+    return os.path.abspath(path) == os.path.abspath(MODELS_DIR)
 
 @app.route('/api/models', methods=['GET'])
 def list_models():
@@ -102,6 +178,7 @@ def save_model_file():
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
         with open(dest_path, 'w', encoding='utf-8') as f:
             f.write(code)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': os.path.basename(dest_path), 'path': rel_path})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -153,6 +230,7 @@ def upload_to_folder():
         os.makedirs(target_dir, exist_ok=True)
         dest_path = os.path.join(target_dir, os.path.basename(filename))
         file.save(dest_path)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': os.path.basename(filename)})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -168,6 +246,7 @@ def create_model_folder():
         parent_dir = get_safe_path(folder)
         new_dir = os.path.join(parent_dir, os.path.basename(name))
         os.makedirs(new_dir, exist_ok=True)
+        adopt_owner(new_dir)
         return jsonify({'success': True, 'name': os.path.basename(name)})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -181,6 +260,8 @@ def rename_model_item():
         return jsonify({'error': 'Path and new name required'}), 400
     try:
         old_path = get_safe_path(old_rel)
+        if is_models_root(old_path):
+            return jsonify({'error': 'The models folder itself cannot be renamed'}), 400
         if not os.path.exists(old_path):
             return jsonify({'error': 'Item not found'}), 404
         parent_dir = os.path.dirname(old_path)
@@ -197,6 +278,8 @@ def delete_model_item():
         return jsonify({'error': 'Path required'}), 400
     try:
         target_path = get_safe_path(rel_path)
+        if is_models_root(target_path):
+            return jsonify({'error': 'The models folder itself cannot be deleted'}), 400
         if not os.path.exists(target_path):
             return jsonify({'error': 'Item not found'}), 404
         if os.path.isdir(target_path):
@@ -226,17 +309,26 @@ def save_exported_stl():
 
     try:
         file.save(dest_path)
+        adopt_owner(dest_path)
         return jsonify({'success': True, 'filename': safe_name})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 DIAGNOSTIC_RE = re.compile(r'^(ERROR|WARNING|DEPRECATED):\s*(.*?)(?:,?\s+in file (.*?), line (\d+))?\s*$')
 
-def parse_diagnostics(output, scad_name, limit=15):
-    """Extract OpenSCAD messages that point at a line of the submitted code.
+def library_file_name(file_ref):
+    """Names a file other than the model for the user: its path below the libraries folder."""
+    path = file_ref.replace('\\', '/')
+    if 'libraries/' in path:
+        return path.rsplit('libraries/', 1)[1]
+    return os.path.basename(path)
 
-    Messages about other files (included libraries) are left out: their line
-    numbers do not refer to the code in the editor.
+def parse_diagnostics(output, scad_name, limit=15):
+    """Extract the OpenSCAD messages that name a line.
+
+    A message about the submitted code carries 'line'. A message about another
+    file (an included library) carries 'file' and 'fileLine' instead: its line
+    number does not refer to the code in the editor.
     """
     diagnostics = []
     for raw in output.splitlines():
@@ -244,13 +336,18 @@ def parse_diagnostics(output, scad_name, limit=15):
         if not match:
             continue
         level, message, file_ref, line_no = match.groups()
-        if not line_no or os.path.basename(file_ref or '') not in ('', scad_name):
+        if not line_no:
             continue
-        diagnostics.append({
-            'line': int(line_no),
+        item = {
             'severity': 'error' if level == 'ERROR' else 'warning',
             'message': (message or level)[:200],
-        })
+        }
+        if os.path.basename(file_ref or '') in ('', scad_name):
+            item['line'] = int(line_no)
+        else:
+            item['file'] = library_file_name(file_ref)[:200]
+            item['fileLine'] = int(line_no)
+        diagnostics.append(item)
         if len(diagnostics) >= limit:
             break
     return diagnostics
@@ -376,13 +473,12 @@ def render_scad():
         with active_renders_lock:
             if active_renders.get(client_id) is render:
                 del active_renders[client_id]
-        if os.path.exists(scad_path):
-            os.remove(scad_path)
+        remove_quietly(scad_path)
     seconds = time.monotonic() - started
 
     # A killed run can leave a partial STL behind.
-    if (timed_out or render['superseded']) and os.path.exists(stl_path):
-        os.remove(stl_path)
+    if timed_out or render['superseded']:
+        remove_quietly(stl_path)
 
     if render['superseded']:
         # The client has already moved on to a newer render: no log is kept for this one.
@@ -423,12 +519,19 @@ def render_scad():
         return response, 504
 
     if not stl_generated:
+        remove_quietly(stl_path)
         err_msg = stderr.strip() or stdout.strip() or 'OpenSCAD failed to generate STL'
         response = jsonify({'error': err_msg, 'diagnostics': diagnostics})
         response.headers['X-Scad-Log-Id'] = task_id
         return response, 500
 
-    response = send_file(stl_path, mimetype='application/sla', as_attachment=False)
+    # The file is removed right away: the open handle keeps its content readable
+    # until the response has been sent, and nothing is left behind afterwards.
+    stl_file = open(stl_path, 'rb')
+    stl_size = os.fstat(stl_file.fileno()).st_size
+    remove_quietly(stl_path)
+    response = send_file(stl_file, mimetype='application/sla', as_attachment=False)
+    response.content_length = stl_size
     response.headers['X-Scad-Log-Id'] = task_id
     if diagnostics:
         # The body is the STL itself, so warnings travel in a header (JSON, ASCII-escaped).

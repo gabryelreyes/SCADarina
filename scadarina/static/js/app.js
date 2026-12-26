@@ -11,17 +11,25 @@ import {
 
 import {
   initEditor,
-  parseParameters,
   getCode,
   setCode,
-  getCurrentParameters,
   setEditorDiagnostics,
   onCodeChange,
   markCodeSaved,
   isCodeModified,
   hasUnsavedEdits,
-  setStlMode as setEditorStlMode
+  isCodePanelOpen,
+  setCodePanelOpen
 } from './editor.js';
+
+import { readDraft, writeDraft, clearDraft } from './draft.js';
+
+import {
+  initParamsPanel,
+  refreshParameters,
+  getCurrentParameters,
+  setParamsMeshMode
+} from './params-panel.js';
 
 import {
   initModels,
@@ -34,8 +42,14 @@ import {
   markEngineLogRunning,
   markEngineLogUnavailable,
   markEngineLogCancelled,
-  loadEngineLog
+  loadEngineLog,
+  isEngineLogOpen,
+  setEngineLogOpen
 } from './enginelog.js';
+
+import { initMenuBar } from './menus.js';
+import { loadSetting, saveSetting } from './storage.js';
+import { initHelp, showHelp } from './help.js';
 
 // DOM elements
 const container = document.getElementById('viewport-container');
@@ -43,18 +57,13 @@ const editor = document.getElementById('editor');
 const defaultCode = document.getElementById('default-code');
 const controlsContainer = document.getElementById('controls-container');
 const modelsList = document.getElementById('models-list');
-const downloadBtn = document.getElementById('downloadBtn');
+const previewBtn = document.getElementById('previewBtn');
 const renderBtn = document.getElementById('renderBtn');
-const saveServerBtn = document.getElementById('saveServerBtn');
-const saveAsServerBtn = document.getElementById('saveAsServerBtn');
-const saveCopyServerChk = document.getElementById('saveCopyServerChk');
 const refreshModelsBtn = document.getElementById('refreshModelsBtn');
 const newFolderBtn = document.getElementById('newFolderBtn');
 const modelsFolderUploadInput = document.getElementById('modelsFolderUploadInput');
 const modelsCurrentPath = document.getElementById('modelsCurrentPath');
 const fileTitle = document.getElementById('file-title');
-const toggleCodeBtn = document.getElementById('toggleCodeBtn');
-const toggleParamsBtn = document.getElementById('toggleParamsBtn');
 const sidebarRight = document.getElementById('sidebar-right');
 const sidebarRightResizer = document.getElementById('sidebar-right-resizer');
 const sidebarLeft = document.getElementById('sidebar-left');
@@ -76,44 +85,16 @@ const scaleBar = document.getElementById('scale-bar');
 const scaleLabel = document.getElementById('scale-label');
 const fileInput = document.getElementById('fileInput');
 
-const engineDropdown = document.getElementById('engineDropdown');
-const engineSelectBtn = document.getElementById('engineSelectBtn');
-const engineSelectLabel = document.getElementById('engineSelectLabel');
-const engineDropdownMenu = document.getElementById('engineDropdownMenu');
+// Choices that are remembered in the browser. Storage can be blocked: then they
+// simply last until the page is closed.
 const STORAGE_KEY_ENGINE = 'scadarina_engine';
-let selectedEngine = 'stable';
+const STORAGE_KEY_COPY_STL = 'scadarina_copy_stl';
+const STORAGE_KEY_VIEW_PARAMETERS = 'scadarina_view_parameters';
+const STORAGE_KEY_VIEW_CODE = 'scadarina_view_code';
 
-if (engineDropdown && engineSelectBtn && engineSelectLabel && engineDropdownMenu) {
-  const savedEngine = localStorage.getItem(STORAGE_KEY_ENGINE);
-  if (savedEngine && (savedEngine === 'stable' || savedEngine === 'nightly')) {
-    selectedEngine = savedEngine;
-    engineSelectLabel.textContent = selectedEngine;
-    engineDropdownMenu.querySelectorAll('.custom-dropdown-item').forEach(item => {
-      item.classList.toggle('active', item.dataset.value === selectedEngine);
-    });
-  }
-
-  engineSelectBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    engineDropdown.classList.toggle('open');
-  });
-
-  engineDropdownMenu.querySelectorAll('.custom-dropdown-item').forEach(item => {
-    item.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectedEngine = item.dataset.value;
-      engineSelectLabel.textContent = selectedEngine;
-      localStorage.setItem(STORAGE_KEY_ENGINE, selectedEngine);
-      engineDropdownMenu.querySelectorAll('.custom-dropdown-item').forEach(el => el.classList.remove('active'));
-      item.classList.add('active');
-      engineDropdown.classList.remove('open');
-    });
-  });
-
-  window.addEventListener('click', () => {
-    engineDropdown.classList.remove('open');
-  });
-}
+let selectedEngine = loadSetting(STORAGE_KEY_ENGINE) === 'nightly' ? 'nightly' : 'stable';
+let copyStlToModels = loadSetting(STORAGE_KEY_COPY_STL) === '1';
+let menuBar = null;
 
 // State
 let loadedFileName = 'model';
@@ -128,7 +109,10 @@ let isStlMode = false;
 let latestStlBlob = null;
 let statusTimeout = null;
 
-export function setStatus(text, isError = false, persistent = false) {
+// Shows a message in the status box. `text` and `detail` are shown as plain text,
+// never as markup: they can carry file names and OpenSCAD output.
+// `detail` is an optional second, smaller line.
+export function setStatus(text, isError = false, persistent = false, detail = '') {
   const el = document.getElementById('status');
   if (statusTimeout) {
     clearTimeout(statusTimeout);
@@ -138,7 +122,13 @@ export function setStatus(text, isError = false, persistent = false) {
     el.style.display = 'none';
     return;
   }
-  el.innerHTML = text;
+  el.textContent = text;
+  if (detail) {
+    const detailEl = document.createElement('span');
+    detailEl.className = 'status-detail';
+    detailEl.textContent = detail;
+    el.append(detailEl);
+  }
   el.style.color = isError ? '#ff3b30' : '#ffffff';
   el.style.borderTopColor = isError ? '#ff3b30' : '#f09c2a';
   el.style.display = 'block';
@@ -153,10 +143,10 @@ export function setStatus(text, isError = false, persistent = false) {
 export function setStlMode(enabled, fileFormat = '3D') {
   isStlMode = enabled;
   if (enabled) cancelRender(); // a mesh file is shown now: a render still on its way must not replace it
+  previewBtn.disabled = enabled;
   renderBtn.disabled = enabled;
-  saveServerBtn.disabled = enabled;
-  saveAsServerBtn.disabled = enabled;
-  setEditorStlMode(enabled, fileFormat);
+  if (menuBar) menuBar.refresh();
+  setParamsMeshMode(enabled, fileFormat);
   updateModifiedMarker();
 }
 
@@ -218,6 +208,7 @@ export function triggerRun(isPreview = false) {
   const run = { body, controller: new AbortController(), promise: null };
   activeRender = run;
   run.promise = runRender(run, code, isPreview);
+  if (menuBar) menuBar.refresh();
   return run.promise;
 }
 
@@ -266,7 +257,7 @@ async function runRender(run, code, isPreview) {
 
     isFullRenderAvailable = !isPreview;
     if (isPreview) {
-      setStatus('PREVIEW ONLY<br><span style="font-size:11px; opacity:0.85; font-style:italic;">click `full render` for final quality</span>', false, true);
+      setStatus('PREVIEW ONLY', false, true, 'click `full render` for final quality');
     } else {
       setStatus('render completed.', false, false);
     }
@@ -279,7 +270,23 @@ async function runRender(run, code, isPreview) {
     return false;
   } finally {
     if (isCurrent()) activeRender = null;
+    if (menuBar) menuBar.refresh();
   }
+}
+
+// Renders after reading the parameters again; what the buttons, menu entries and shortcuts do.
+function startRender(isPreview) {
+  if (isStlMode) return;
+  refreshParameters();
+  isFullRenderAvailable = false;
+  triggerRun(isPreview);
+}
+
+function stopRender() {
+  if (!activeRender) return;
+  cancelRender();
+  setStatus('render stopped.');
+  if (menuBar) menuBar.refresh();
 }
 
 async function promptSaveFile() {
@@ -299,7 +306,7 @@ async function promptSaveFile() {
   setStatus('STL successfully exported.');
 
   // If checked, save copy to /models/export
-  if (saveCopyServerChk && saveCopyServerChk.checked) {
+  if (copyStlToModels) {
     try {
       const formData = new FormData();
       formData.append('file', latestStlBlob, fileName);
@@ -373,15 +380,15 @@ async function openServerModel(relPath, displayFilename) {
     editorFilePath = relPath;
 
     isFullRenderAvailable = false;
-    parseParameters();
+    refreshParameters();
     await triggerRun(true);
   } catch (err) {
     setStatus('Error: ' + err.message, true);
   }
 }
 
-// Event Listeners for Toolbar Actions
-downloadBtn.addEventListener('click', async () => {
+// Downloads the model as STL; a preview is rendered in full quality first.
+async function exportStl() {
   if (isStlMode) {
     await promptSaveFile();
     return;
@@ -392,9 +399,10 @@ downloadBtn.addEventListener('click', async () => {
     if (!success) return;
   }
   await promptSaveFile();
-});
+}
 
-renderBtn.addEventListener('click', () => triggerRun(false));
+previewBtn.addEventListener('click', () => startRender(true));
+renderBtn.addEventListener('click', () => startRender(false));
 
 async function postModel(path, code, options) {
   const res = await fetch('/api/models', {
@@ -459,8 +467,28 @@ async function saveToServer(saveAs = false) {
   }
 }
 
-saveServerBtn.addEventListener('click', () => saveToServer(false));
-saveAsServerBtn.addEventListener('click', () => saveToServer(true));
+// Loads the template shipped with the app as a new, unnamed model: Save asks for a name.
+async function newFromTemplate() {
+  if (!confirmDiscardEdits('the template')) return;
+  try {
+    const res = await fetch('/static/template.scad', { cache: 'no-cache' });
+    if (!res.ok) throw new Error('the template could not be loaded');
+    const code = await res.text();
+    clearScene();
+    setActiveServerFile(null);
+    document.querySelectorAll('.file-entry').forEach((el) => el.classList.remove('active'));
+    loadedFileName = 'model';
+    fileTitle.textContent = 'template';
+    setStlMode(false);
+    setCode(code);
+    editorFilePath = null;
+    isFullRenderAvailable = false;
+    refreshParameters();
+    triggerRun(true);
+  } catch (err) {
+    setStatus('Error: ' + err.message, true);
+  }
+}
 
 fileInput.addEventListener('change', (e) => {
   const file = e.target.files[0];
@@ -521,7 +549,7 @@ fileInput.addEventListener('change', (e) => {
     setCode(evt.target.result);
     editorFilePath = null;
     isFullRenderAvailable = false;
-    parseParameters();
+    refreshParameters();
     triggerRun(true);
   };
   reader.readAsText(file);
@@ -545,14 +573,79 @@ window.addEventListener('keydown', (e) => {
     saveToServer(e.shiftKey);
     return;
   }
-  parseParameters();
-  isFullRenderAvailable = false;
-  triggerRun(!e.shiftKey);
+  startRender(!e.shiftKey);
 }, true);
 
 // Unsaved changes: mark them next to the file name, and ask before the page is left
 // with code typed into the editor that was never saved.
 onCodeChange(updateModifiedMarker);
+
+// Draft: while typed code is unsaved, a copy is kept in the browser. A draft found
+// when the page loads is offered, never restored silently; until the user has
+// answered, that stored draft is not replaced by new edits.
+const DRAFT_DELAY_MS = 1000;
+const draftBar = document.getElementById('draft-bar');
+const draftBarText = document.getElementById('draft-bar-text');
+let offeredDraft = readDraft(); // read before anything below can clear it
+let draftTimer = null;
+// Whether the stored draft is this tab's. Another tab's draft is never removed from here.
+let ownsDraft = false;
+
+function updateDraft() {
+  if (offeredDraft) return;
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  if (!hasUnsavedEdits()) {
+    if (ownsDraft) clearDraft();
+    ownsDraft = false;
+    return;
+  }
+  draftTimer = setTimeout(() => {
+    draftTimer = null;
+    if (offeredDraft || !hasUnsavedEdits()) return;
+    if (writeDraft({ code: getCode(), path: editorFilePath, name: fileTitle.textContent })) ownsDraft = true;
+  }, DRAFT_DELAY_MS);
+}
+onCodeChange(updateDraft);
+
+function showDraftOffer() {
+  if (!offeredDraft) return;
+  const when = new Date(offeredDraft.savedAt).toLocaleString();
+  draftBarText.textContent = `Unsaved draft of ${offeredDraft.name} from ${when}. `
+    + 'New edits are not kept as a draft until you choose.';
+  draftBar.hidden = false;
+  setCodePanelOpen(true);
+}
+
+function closeDraftOffer() {
+  offeredDraft = null;
+  draftBar.hidden = true;
+  onResize();
+}
+
+document.getElementById('draftRestoreBtn').addEventListener('click', () => {
+  const draft = offeredDraft;
+  if (!draft || !confirmDiscardEdits(`the draft of ${draft.name}`)) return;
+  closeDraftOffer();
+  ownsDraft = true; // the stored draft is now what this tab shows
+  setStlMode(false);
+  setCode(draft.code, { unsaved: true });
+  // The draft belongs to the file it was typed in: Save writes there again.
+  editorFilePath = draft.path;
+  setActiveServerFile(draft.path);
+  loadedFileName = draft.path ? draft.name.replace(/\.[^/.]+$/, '') : 'model';
+  fileTitle.textContent = draft.name;
+  updateModifiedMarker();
+  isFullRenderAvailable = false;
+  refreshParameters();
+  triggerRun(true);
+});
+
+document.getElementById('draftDiscardBtn').addEventListener('click', () => {
+  closeDraftOffer();
+  clearDraft();
+  updateDraft(); // edits typed while the offer was open are kept from now on
+});
 window.addEventListener('beforeunload', (e) => {
   if (!hasUnsavedEdits()) return;
   e.preventDefault();
@@ -579,11 +672,23 @@ initEditor(
   {
     editor,
     initialCode: defaultCode ? defaultCode.value : '',
-    controlsContainer,
-    toggleCodeBtn,
     sidebarRight,
     sidebarRightResizer
   },
+  {
+    onResize: onResize,
+    onCodeBlur: () => {
+      if (isStlMode) return;
+      isFullRenderAvailable = false;
+      refreshParameters();
+    },
+    // The panel follows the code while it is typed. No render starts from this.
+    onCodeIdle: refreshParameters
+  }
+);
+
+initParamsPanel(
+  { container: controlsContainer },
   {
     onParamChange: () => {
       isFullRenderAvailable = false;
@@ -591,10 +696,6 @@ initEditor(
     },
     onColorChange: (hex) => {
       updateMeshColor(hex);
-    },
-    onResize: onResize,
-    onCodeBlur: () => {
-      isFullRenderAvailable = false;
     }
   }
 );
@@ -610,16 +711,23 @@ initEngineLog(
   { onResize }
 );
 
-// Toggle parameters sidebar
-toggleParamsBtn.addEventListener('click', () => {
-  const isCollapsed = sidebarLeft.classList.toggle('collapsed');
-  if (isCollapsed) {
-    sidebarLeft.style.removeProperty('width');
-  }
-  toggleParamsBtn.textContent = isCollapsed ? 'show parameters' : 'hide parameters';
+// Parameters and models panel (View menu)
+function isParametersPanelOpen() {
+  return !sidebarLeft.classList.contains('collapsed');
+}
+
+function setParametersPanelOpen(open) {
+  sidebarLeft.classList.toggle('collapsed', !open);
+  if (!open) sidebarLeft.style.removeProperty('width');
+  saveSetting(STORAGE_KEY_VIEW_PARAMETERS, open ? '1' : '0');
   onResize();
   setTimeout(onResize, 160);
-});
+}
+
+function setCodeEditorOpen(open) {
+  setCodePanelOpen(open);
+  saveSetting(STORAGE_KEY_VIEW_CODE, open ? '1' : '0');
+}
 
 // Resize parameters sidebar (sidebar-params)
 let isResizingLeft = false;
@@ -666,18 +774,73 @@ initModels(
   }
 );
 
-// Dynamic alignment so distance (export STL -> show parameters) matches (save to /models -> full render)
-function alignCodeToggleBar() {
-  const codeToggleBar = document.getElementById('code-toggle-bar');
-  if (!codeToggleBar || !saveAsServerBtn || !renderBtn || !downloadBtn) return;
-  const saveRect = saveAsServerBtn.getBoundingClientRect();
-  const renderRect = renderBtn.getBoundingClientRect();
-  const downloadRect = downloadBtn.getBoundingClientRect();
-  const gap = renderRect.left - saveRect.right;
-  if (gap > 0) {
-    codeToggleBar.style.left = `${Math.round(downloadRect.right + gap)}px`;
-  }
+// Menu bar
+const codeOnly = () => !isStlMode; // these entries need code in the editor, not a mesh file
+
+function chooseEngine(engine) {
+  selectedEngine = engine;
+  saveSetting(STORAGE_KEY_ENGINE, engine);
 }
+
+menuBar = initMenuBar(document.getElementById('menu-bar'), [
+  {
+    id: 'file',
+    label: 'File',
+    items: [
+      { type: 'item', id: 'file-new-template', label: 'New from template', action: newFromTemplate },
+      { type: 'item', id: 'file-open', label: 'Open local file...', action: () => fileInput.click() },
+      { type: 'item', id: 'file-save', label: 'Save', shortcut: 'Ctrl+S', enabled: codeOnly, action: () => saveToServer(false) },
+      { type: 'item', id: 'file-save-as', label: 'Save as...', shortcut: 'Ctrl+Shift+S', enabled: codeOnly, action: () => saveToServer(true) },
+      { type: 'separator' },
+      { type: 'item', id: 'file-export-stl', label: 'Export STL...', action: exportStl },
+      {
+        type: 'check',
+        id: 'file-copy-stl',
+        label: 'Copy STL to /models',
+        checked: () => copyStlToModels,
+        action: () => {
+          copyStlToModels = !copyStlToModels;
+          saveSetting(STORAGE_KEY_COPY_STL, copyStlToModels ? '1' : '0');
+        }
+      }
+    ]
+  },
+  {
+    id: 'render',
+    label: 'Render',
+    items: [
+      { type: 'item', id: 'render-preview', label: 'Preview', shortcut: 'Ctrl+Enter', enabled: codeOnly, action: () => startRender(true) },
+      { type: 'item', id: 'render-full', label: 'Full render', shortcut: 'Ctrl+Shift+Enter', enabled: codeOnly, action: () => startRender(false) },
+      { type: 'item', id: 'render-stop', label: 'Stop render', enabled: () => !!activeRender, action: stopRender },
+      { type: 'separator' },
+      { type: 'radio', id: 'render-engine-stable', label: 'Engine: stable', checked: () => selectedEngine === 'stable', action: () => chooseEngine('stable') },
+      { type: 'radio', id: 'render-engine-nightly', label: 'Engine: nightly', checked: () => selectedEngine === 'nightly', action: () => chooseEngine('nightly') }
+    ]
+  },
+  {
+    id: 'view',
+    label: 'View',
+    items: [
+      { type: 'check', id: 'view-parameters', label: 'Parameters', checked: isParametersPanelOpen, action: () => setParametersPanelOpen(!isParametersPanelOpen()) },
+      { type: 'check', id: 'view-code', label: 'Code editor', checked: isCodePanelOpen, action: () => setCodeEditorOpen(!isCodePanelOpen()) },
+      { type: 'check', id: 'view-engine-log', label: 'Engine log', checked: isEngineLogOpen, action: () => setEngineLogOpen(!isEngineLogOpen()) }
+    ]
+  },
+  {
+    id: 'help',
+    label: 'Help',
+    items: [
+      { type: 'item', id: 'help-shortcuts', label: 'Shortcuts', action: () => showHelp('shortcuts') },
+      { type: 'item', id: 'help-parameters', label: 'Parameter syntax', action: () => showHelp('parameters') },
+      { type: 'item', id: 'help-about', label: 'About', action: () => showHelp('about') }
+    ]
+  }
+]);
+initHelp();
+
+// Panels start the way they were left.
+if (loadSetting(STORAGE_KEY_VIEW_PARAMETERS) === '0') setParametersPanelOpen(false);
+if (loadSetting(STORAGE_KEY_VIEW_CODE) === '1') setCodePanelOpen(true);
 
 // Custom Tooltips System matching SCADarina design
 function initTooltips() {
@@ -757,12 +920,8 @@ function initTooltips() {
 window.addEventListener('pagehide', () => cancelRender());
 
 // Initial bootstrap
+showDraftOffer();
 loadServerModels();
-parseParameters();
+refreshParameters();
 triggerRun(true);
-alignCodeToggleBar();
 initTooltips();
-window.addEventListener('resize', alignCodeToggleBar);
-if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(alignCodeToggleBar);
-}

@@ -14,5 +14,5 @@ export {
   matchBrackets
 } from '@codemirror/language';
 export { snippetCompletion } from '@codemirror/autocomplete';
-export { setDiagnostics, lintGutter } from '@codemirror/lint';
+export { setDiagnostics, forEachDiagnostic, lintGutter } from '@codemirror/lint';
 export { tags } from '@lezer/highlight';

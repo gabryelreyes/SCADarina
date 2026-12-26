@@ -1,0 +1,182 @@
+import { test, expect } from '@playwright/test';
+import { getCode, gotoApp, menu, openCode, openCodeEditor, typeAtEnd, waitForStatus } from './helpers.js';
+
+test('the page loads and the default model previews', async ({ page }) => {
+  await gotoApp(page);
+  await expect(page.locator('#status')).toContainText('PREVIEW ONLY');
+  await expect(page.locator('.cm-editor')).toBeAttached();
+
+  // The panel shows the model's parameters, and a value set there is written into the code.
+  const teeth = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^teeth$/ }) });
+  await teeth.locator('input[type=number]').fill('42');
+  expect(await getCode(page)).toContain('teeth = 42;');
+  await expect(page.locator('#file-title')).toHaveClass(/modified/);
+
+  // Typed by hand, a number box is empty for a moment: the code must stay valid meanwhile.
+  const chamfer = page.locator('.param-item').filter({ has: page.locator('.param-name', { hasText: /^chamfer_val$/ }) });
+  await chamfer.locator('input[type=number]').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  expect(await getCode(page)).toContain('chamfer_val = 0.4;');
+  await page.keyboard.type('0.8');
+  await page.keyboard.press('Tab');
+  expect(await getCode(page)).toContain('chamfer_val = 0.8;');
+});
+
+test('the page works when the browser blocks storage', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('storage is blocked', 'SecurityError');
+      }
+    });
+  });
+  await gotoApp(page);
+  await expect(page.locator('.menu-title')).toHaveCount(4);
+  await expect(page.locator('#controls-container .param-item').first()).toBeVisible();
+  await menu(page, 'view', 'view-engine-log'); // would store its state
+  await expect(page.locator('#engine-log')).toHaveClass(/open/);
+});
+
+test('typing marks the file modified and Ctrl+S saves it', async ({ page }) => {
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await typeAtEnd(page, '\n// browser edit');
+  await expect(page.locator('#file-title')).toHaveClass(/modified/);
+
+  page.once('dialog', (dialog) => dialog.accept('browser-save'));
+  await page.keyboard.press('Control+s');
+  await waitForStatus(page, /Saved browser-save\.scad/);
+  await expect(page.locator('#file-title')).not.toHaveClass(/modified/);
+  await expect(page.locator('#file-title')).toHaveText('browser-save.scad');
+
+  // A name that looks like markup is shown as the text it is.
+  page.once('dialog', (dialog) => dialog.accept('<i>markup<i>'));
+  await page.keyboard.press('Control+Shift+s');
+  await waitForStatus(page, /Saved <i>markup<i>\.scad/, 15_000);
+  await expect(page.locator('#status i')).toHaveCount(0);
+});
+
+test('an error gets a marker that clears when its line is edited', async ({ page }) => {
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await openCode(page, 'broken.scad', 'cube(10);\ntranslate([1,2,3]) {\n  sphere(r=5\n}\n'); // OpenSCAD reports line 4
+  await waitForStatus(page, /^Error/);
+  const markers = page.locator('.cm-lint-marker-error');
+  await expect(markers).toHaveCount(1);
+
+  await typeAtEnd(page, ' '); // lands on the empty line 5: the marked line 4 is untouched
+  await expect(markers).toHaveCount(1);
+
+  await page.keyboard.press('ArrowUp'); // now on the marked line
+  await page.keyboard.type(' ');
+  await expect(markers).toHaveCount(0);
+
+  // A problem inside a library file is marked on the line that pulls the library in.
+  page.once('dialog', (dialog) => dialog.accept()); // discard the edits above
+  await openCode(page, 'uses-library.scad', 'cube(1);\nuse <brokenlib/broken.scad>\nbroken_part();\n');
+  await waitForStatus(page, /PREVIEW ONLY/);
+  await expect(page.locator('.cm-lint-marker-warning')).toHaveCount(1);
+  await page.locator('.cm-lint-marker-warning').hover();
+  await expect(page.locator('.cm-tooltip-lint')).toContainText('brokenlib/broken.scad line 3');
+});
+
+test('a draft is offered after a reload and can be restored', async ({ page }) => {
+  const otherTab = await page.context().newPage();
+  await gotoApp(otherTab);
+  await gotoApp(page);
+  await openCodeEditor(page);
+  await typeAtEnd(page, '\n// keep me');
+  await page.waitForTimeout(1500); // the draft is written 1 s after the last change
+
+  // Another tab without typed edits leaves this tab's draft alone.
+  await otherTab.locator('#controls-container input[type=checkbox]').first().click();
+  expect(await page.evaluate(() => localStorage.getItem('scadarina_draft'))).toContain('// keep me');
+  await otherTab.close();
+
+  page.once('dialog', (dialog) => dialog.accept()); // leave-page warning, if the browser shows one
+  await page.reload();
+  await page.waitForSelector('.cm-editor', { state: 'attached' });
+  await expect(page.locator('#draft-bar')).toBeVisible();
+  await expect(page.locator('#draft-bar')).toContainText('Unsaved draft of standard');
+  await expect(page.locator('.cm-content')).toBeVisible(); // the code editor opened with the offer
+  expect(await getCode(page)).not.toContain('// keep me'); // nothing is restored silently
+
+  // Edits made while the offer is open do not replace the stored draft.
+  await typeAtEnd(page, '\n// typed while the offer is open');
+  await page.waitForTimeout(1500);
+  const stored = await page.evaluate(() => localStorage.getItem('scadarina_draft'));
+  expect(stored).toContain('// keep me');
+  expect(stored).not.toContain('typed while');
+
+  page.once('dialog', (dialog) => dialog.accept()); // give up the edits typed just now
+  await page.click('#draftRestoreBtn');
+  expect(await getCode(page)).toContain('// keep me');
+  await expect(page.locator('#draft-bar')).toBeHidden();
+  await expect(page.locator('#file-title')).toHaveClass(/modified/);
+});
+
+test('File -> New from template fills the parameter panel, which follows typing', async ({ page }) => {
+  await gotoApp(page);
+  await menu(page, 'file', 'file-new-template');
+  await expect(page.locator('#file-title')).toHaveText('template');
+  const items = page.locator('#controls-container .param-item');
+  await expect(page.locator('#controls-container details')).toHaveCount(5);
+  await expect(items).toHaveCount(14);
+  await page.locator('#controls-container summary').nth(1).click(); // open "Dimensions"
+
+  // The panel follows the code while it is typed, without leaving the editor.
+  await openCodeEditor(page);
+  await page.focus('.cm-content');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('extra = 1;\n');
+  await expect(items).toHaveCount(15);
+  await expect(page.locator('.cm-content')).toBeFocused();
+  await expect(page.locator('#controls-container details[open] summary')).toHaveText(['Dimensions']);
+
+  // The template has no name yet: Save asks for one.
+  page.once('dialog', (dialog) => dialog.accept('from-template'));
+  await page.keyboard.press('Control+s');
+  await waitForStatus(page, /Saved from-template\.scad/);
+});
+
+test('Render, View and Help menus: engine choice, full render, stop, hidden panel, about', async ({ page }) => {
+  await gotoApp(page);
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-stop"]')).toBeDisabled(); // nothing is rendering
+  await expect(page.locator('[data-item="render-engine-stable"]')).toHaveAttribute('aria-checked', 'true');
+  await page.click('[data-item="render-engine-nightly"]');
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-engine-nightly"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-item:visible')).toHaveCount(0);
+
+  await page.click('#renderBtn');
+  await waitForStatus(page, /render completed/);
+  await expect(page.locator('#engine-log-summary')).toContainText('nightly');
+
+  // The menu bar stays reachable with the parameters panel hidden; choices survive a reload.
+  await menu(page, 'view', 'view-parameters');
+  await expect(page.locator('#sidebar-left')).toHaveClass(/collapsed/);
+  await page.reload();
+  await page.waitForSelector('.cm-editor', { state: 'attached' });
+  await expect(page.locator('#sidebar-left')).toHaveClass(/collapsed/);
+  await page.click('[data-menu="render"]');
+  await expect(page.locator('[data-item="render-engine-nightly"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await page.click('[data-menu="view"]');
+  await expect(page.locator('[data-item="view-parameters"]')).toHaveAttribute('aria-checked', 'false');
+  await page.click('[data-item="view-parameters"]');
+  await expect(page.locator('#sidebar-left')).not.toHaveClass(/collapsed/);
+
+  // Help: the dialogs open and close; About names the version and the project.
+  await menu(page, 'help', 'help-shortcuts');
+  await expect(page.locator('#help-dialog')).toContainText('Ctrl+Shift+Enter');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#help-dialog')).toBeHidden();
+  await menu(page, 'help', 'help-about');
+  await expect(page.locator('#help-dialog')).toContainText('SCADarina 1.2');
+  await expect(page.locator('#help-dialog a')).toHaveAttribute('href', 'https://github.com/CameraRick/SCADarina');
+  await page.click('#help-close');
+  await expect(page.locator('#help-dialog')).toBeHidden();
+});
