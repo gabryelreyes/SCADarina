@@ -21,6 +21,9 @@ It parses OpenSCAD controls (like you'd see on one of those online generators), 
 - you can also open .stl, .obj, and .3mf files to e.g. roughly inspect or measure them
 - that said: a measuring function, snapping to vertices, with delta readings
 - a rudimentary file browser: you can create folders, upload and delete files, or save your current settings
+- a code editor with OpenSCAD syntax highlighting, suggestions, find and replace, and markers on the lines OpenSCAD complains about
+- a menu bar (`File`, `Render`, `View`, `Help`), with `preview` and `full render` always one click away
+- an engine log under the viewport that shows what OpenSCAD printed during the last render
 - works on mobile browsers (but I probably have to spend some time improving on that, haha)
 - has no online dependencies: you can use it offline
 - while you can expose it to the web, there's no safery measures implemented AT ALL; do at your own risk
@@ -33,7 +36,71 @@ Since **v1.2** you can choose between render engines: `stable` and `nightly` bui
 
 ---
 
+## Using it
+
+**Menus**
+
+| Menu | What is in it |
+|---|---|
+| `File` | new model from the built-in template, open a local file, `Save` / `Save as...` to `/models`, export the STL (optionally with a copy in `/models/_export`) |
+| `Render` | preview, full render, stop a running render, choice of the render engine (`stable` / `nightly`) |
+| `View` | show or hide the parameters, the code editor and the engine log; your choice is remembered |
+| `Help` | shortcuts, how parameters are written, about |
+
+**Code editor**
+
+Syntax highlighting, folding, bracket matching, suggestions for the built-in modules and functions and for your own (`Ctrl+Space`), find and replace (`Ctrl+F`).
+Errors and warnings from OpenSCAD are marked on their line; a problem inside a library file is marked on the `include` / `use` line that pulls the library in.
+The parameter panel follows the code while you type.
+
+| Shortcut | |
+|---|---|
+| `Ctrl+Enter` | preview |
+| `Ctrl+Shift+Enter` | full render |
+| `Ctrl+S` | save to `/models` (asks for a name if the model has none yet) |
+| `Ctrl+Shift+S` | save as |
+
+**Saving**
+
+A dot after the file name means there are unsaved changes, and you are asked before they would be lost.
+While typed code is unsaved, a draft of it is kept in your browser: if the tab gets closed or the browser crashes, the next visit offers to restore it. Nothing is restored without asking.
+Files written by `SCADarina` get the owner of your `models` folder, so you can edit and delete them from outside the container.
+
+**Writing parameters**
+
+Parameters are plain OpenSCAD variables at the top of a model, with comments that pick the control:
+
+```scad
+/* [Dimensions] */
+// outer width (mm)
+width = 40;        // [10:5:100]
+// corner style
+corner = "round";  // [round, sharp]
+// add a lid?
+with_lid = true;
+
+/* [Hidden] */
+$fn = 64;
+```
+
+Only assignments outside modules and functions are picked up, and everything below `/* [Hidden] */` stays out of the panel.
+`File -> New from template` opens a model that uses every kind of control, and `Help -> Parameter syntax` lists them.
+
+---
+
 ## Changelog
+**unreleased**
+- **New Feature:** menu bar (`File`, `Render`, `View`, `Help`) replaces the two rows of buttons; `preview` and `full render` stay as buttons, a running render can be stopped
+- **New Feature:** new code editor (CodeMirror) with syntax highlighting, suggestions, find and replace, and error / warning markers, also for problems inside library files
+- **New Feature:** `Save` / `Save as...` with a marker for unsaved changes, and a draft of unsaved code kept in the browser
+- **New Feature:** engine log panel, render timeout (`RENDER_TIMEOUT`), a new render stops the one still running
+- **New Feature:** a template model (`File -> New from template`)
+- the parameter panel follows the code while typing; text parameters keep leading zeros; variables inside modules no longer show up as parameters
+- files saved from the UI get the owner of the `models` folder instead of `root`
+- temporary render files are removed again; paths outside `/models` are refused more strictly; status messages are shown as text
+- automated tests (see [Tests](#tests)), also run by GitHub Actions
+- the image build now has a Node stage (it bundles the editor), so the first build needs access to the npm registry
+
 **v1.2** - 08.10.2026
 - fixed visibility of arrays in `paramaters`
 - enabled support for labeled sub menus from .scad files
@@ -62,6 +129,8 @@ docker compose up -d --build
 
 Access the WebUI at `http://<your-ip>:5343`.
 
+The build bundles the code editor in a Node stage, so building the image needs internet access (Debian packages, the OpenSCAD nightly repository, the npm registry). Once built, nothing is loaded from the internet.
+
 A render that takes longer than `RENDER_TIMEOUT` seconds (default `300`, set in the [docker compose](docker-compose.yml); `0` disables the limit) is stopped. Starting a new render also stops the one that is still running for that browser tab.
 
 ---
@@ -69,6 +138,23 @@ A render that takes longer than `RENDER_TIMEOUT` seconds (default `300`, set in 
 ## unRAID Installation
 
 `SCADarina` is not yet part of the community apps plugin: I assembled [UNRAID_INSTALL.md](UNRAID_INSTALL.md) for a step-by-step instruction how to integrate the docker into unRAID with native WebUI, and template support.
+
+---
+
+## Tests
+
+```bash
+tests/run.sh                 # everything
+tests/run.sh unit server     # only the layers you name: unit, server, browser
+```
+
+You only need Docker and Python 3. The script builds the image under its own tag (`scadarina:test`), starts it on port `5344` with a throwaway models folder, and removes both again; a running `SCADarina` on port `5343` is left alone.
+
+- `unit`: the parts that read parameters, find `include` lines and store drafts, with Node's built-in test runner (runs in a container)
+- `server`: rendering, saving, paths, file ownership and clean-up, over HTTP with Python's `unittest`
+- `browser`: a handful of click-through checks with Playwright (runs in a container)
+
+GitHub Actions runs the same script on every push and pull request ([workflow](.github/workflows/tests.yml)).
 
 ---
 
@@ -89,6 +175,10 @@ This project relies on the following projects:
 - [**Three.js**](https://github.com/mrdoob/three.js)
   - License: [MIT License](https://github.com/mrdoob/three.js/blob/master/LICENSE)
   - Copyright © 2010-2024 Three.js Authors
+- [**CodeMirror**](https://codemirror.net/)
+  - License: [MIT License](https://github.com/codemirror/dev/blob/main/LICENSE)
+  - Copyright © 2018-2021 Marijn Haverbeke and others
+  - Bundled into the image at build time (see [editor-build](scadarina/editor-build/))
 - [**fflate**](https://github.com/101arrowz/fflate)
   - License: [MIT License](https://github.com/101arrowz/fflate/blob/master/LICENSE)
   - Copyright © 2020-2023 Arjun Barrett
