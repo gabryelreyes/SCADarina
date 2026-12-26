@@ -1010,34 +1010,21 @@ input[type="checkbox"]:checked::after {
   position: relative;
 }
 
-#editor-gutter {
-  width: 44px;
-  background: #1e1e1e;
-  border-right: 1px solid #282828;
-  color: #555555;
-  font-family: Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.4;
-  padding: 10px 8px 10px 4px;
-  text-align: right;
-  user-select: none;
-  overflow: hidden;
-  white-space: pre;
-}
-
 #editor {
   flex: 1;
-  background: transparent;
-  color: #d4d4d4;
-  font-family: Consolas, monospace;
-  font-size: 12px;
-  border: none;
-  padding: 10px;
-  resize: none;
-  outline: none;
-  line-height: 1.4;
-  white-space: pre;
-  overflow: auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* CodeMirror fills the panel; its colours are set in js/editor.js */
+#editor .cm-editor {
+  height: 100%;
+}
+
+.header-hint {
+  font-weight: 400;
+  color: #888888;
+  cursor: help;
 }
 
 button,

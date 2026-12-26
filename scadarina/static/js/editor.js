@@ -1,5 +1,16 @@
-let editor = null;
-let editorGutter = null;
+import {
+  EditorView,
+  EditorState,
+  basicSetup,
+  keymap,
+  indentWithTab,
+  indentUnit,
+  setDiagnostics,
+  lintGutter
+} from 'codemirror';
+import { openscad } from './scad-language.js';
+
+let view = null;
 let controlsContainer = null;
 let toggleCodeBtn = null;
 let sidebarRight = null;
@@ -9,21 +20,76 @@ let currentParameters = {};
 let onParamChange = null;
 let onColorChange = null;
 let onResizeCb = null;
+let onCodeBlurCb = null;
 let isStlMode = false;
 
-function updateLineNumbers() {
-  if (!editor || !editorGutter) return;
-  const lines = editor.value.split('\n').length;
-  let numbers = '';
-  for (let i = 1; i <= lines; i++) {
-    numbers += i + '\n';
+// Editor chrome matching the app's dark UI (token colours live in scad-language.js).
+const editorTheme = EditorView.theme({
+  '&': { height: '100%', fontSize: '12px', color: '#d4d4d4', backgroundColor: '#1e1e1e' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { fontFamily: 'Consolas, monospace', lineHeight: '1.4', overflow: 'auto' },
+  '.cm-content': { padding: '10px 0', caretColor: '#ffffff' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#ffffff' },
+  '.cm-gutters': { backgroundColor: '#1e1e1e', color: '#555555', border: 'none', borderRight: '1px solid #282828' },
+  '.cm-activeLineGutter': { backgroundColor: '#252525', color: '#aaaaaa' },
+  '.cm-activeLine': { backgroundColor: '#25252580' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: '#264f78'
+  },
+  '.cm-selectionMatch': { backgroundColor: '#3a3d41' },
+  '&.cm-focused .cm-matchingBracket': { backgroundColor: '#444444', outline: '1px solid #666666' },
+  '&.cm-focused .cm-nonmatchingBracket': { backgroundColor: '#5a1d1d' },
+  '.cm-foldPlaceholder': { backgroundColor: '#333333', border: 'none', color: '#aaaaaa', padding: '0 4px' },
+  '.cm-searchMatch': { backgroundColor: '#f09c2a55', outline: '1px solid #f09c2a88' },
+  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: '#f09c2aaa' },
+  '.cm-panels': { backgroundColor: '#141414', color: '#d4d4d4' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid #333333' },
+  '.cm-panel.cm-search': { padding: '6px 8px', fontSize: '11px' },
+  '.cm-panel.cm-search label': { fontSize: '11px', fontWeight: '400', textTransform: 'none', letterSpacing: '0' },
+  '.cm-textfield': { backgroundColor: '#1e1e1e', color: '#ffffff', border: '1px solid #3d3d3d', borderRadius: '2px', fontSize: '11px' },
+  '.cm-button': { backgroundImage: 'none', backgroundColor: '#2a2a2a', color: '#ffffff', border: '1px solid #3d3d3d', borderRadius: '2px', fontSize: '11px' },
+  '.cm-tooltip': { backgroundColor: '#141414', color: '#d4d4d4', border: '1px solid #3d3d3d' },
+  '.cm-tooltip-autocomplete > ul': { fontFamily: 'Consolas, monospace', fontSize: '12px' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: '#f09c2a', color: '#141414' },
+  '.cm-completionDetail': { color: '#888888', fontStyle: 'normal' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail': { color: '#141414' }
+}, { dark: true });
+
+// Indent with whatever the loaded file already uses: tabs, or its smallest space indent.
+function detectIndentUnit(text) {
+  if (/^\t/m.test(text)) return '\t';
+  let smallest = 0;
+  for (const m of text.matchAll(/^( +)\S/gm)) {
+    if (!smallest || m[1].length < smallest) smallest = m[1].length;
   }
-  editorGutter.textContent = numbers;
+  return ' '.repeat(smallest >= 2 && smallest <= 8 ? smallest : 4);
+}
+
+function createState(doc) {
+  return EditorState.create({
+    doc,
+    extensions: [
+      basicSetup,
+      keymap.of([indentWithTab]),
+      indentUnit.of(detectIndentUnit(doc)),
+      EditorState.tabSize.of(4),
+      openscad(),
+      lintGutter(),
+      editorTheme,
+      EditorView.updateListener.of((update) => {
+        if (update.focusChanged && !update.view.hasFocus) handleEditorBlur();
+      })
+    ]
+  });
+}
+
+function handleEditorBlur() {
+  if (isStlMode) return;
+  if (onCodeBlurCb) onCodeBlurCb();
+  parseParameters();
 }
 
 export function initEditor(elements, callbacks) {
-  editor = elements.editor;
-  editorGutter = elements.editorGutter;
   controlsContainer = elements.controlsContainer;
   toggleCodeBtn = elements.toggleCodeBtn;
   sidebarRight = elements.sidebarRight;
@@ -32,13 +98,11 @@ export function initEditor(elements, callbacks) {
   onParamChange = callbacks.onParamChange;
   onColorChange = callbacks.onColorChange;
   onResizeCb = callbacks.onResize;
+  onCodeBlurCb = callbacks.onCodeBlur;
 
-  updateLineNumbers();
-  editor.addEventListener('input', updateLineNumbers);
-  editor.addEventListener('scroll', () => {
-    if (editorGutter) {
-      editorGutter.scrollTop = editor.scrollTop;
-    }
+  view = new EditorView({
+    state: createState(elements.initialCode || ''),
+    parent: elements.editor
   });
 
   toggleCodeBtn.addEventListener('click', () => {
@@ -83,14 +147,6 @@ export function initEditor(elements, callbacks) {
       }
     });
   }
-
-  editor.addEventListener('blur', () => {
-    if (isStlMode) return;
-    if (callbacks.onCodeBlur) {
-      callbacks.onCodeBlur();
-    }
-    parseParameters();
-  });
 }
 
 export function setStlMode(enabled, fileFormat = '3D') {
@@ -101,12 +157,31 @@ export function setStlMode(enabled, fileFormat = '3D') {
 }
 
 export function getCode() {
-  return editor.value;
+  return view.state.doc.toString();
 }
 
+// Loads new content as a fresh document: undo history and error markers start over.
 export function setCode(newCode) {
-  editor.value = newCode;
-  updateLineNumbers();
+  view.setState(createState(newCode));
+}
+
+// Marks lines reported by OpenSCAD. items: [{ line, severity, message }], line is 1-based.
+export function setEditorDiagnostics(items) {
+  const doc = view.state.doc;
+  const diagnostics = (items || [])
+    .filter((item) => Number.isInteger(item.line) && item.line >= 1)
+    .map((item) => {
+      const line = doc.line(Math.min(item.line, doc.lines));
+      const indent = line.text.length - line.text.trimStart().length;
+      return {
+        from: line.from + indent,
+        to: line.to,
+        severity: item.severity === 'warning' ? 'warning' : 'error',
+        message: item.message || 'OpenSCAD reported a problem on this line'
+      };
+    })
+    .sort((a, b) => a.from - b.from);
+  view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
 export function getCurrentParameters() {
@@ -153,15 +228,20 @@ export function createStepper(inputEl) {
   return wrapper;
 }
 
+// Replaces only the value of `varName = value;` so undo history and cursor survive.
 export function updateCodeText(varName, newValStr) {
-  const code = editor.value;
   const pattern = new RegExp(`^([ \\t]*${varName}[ \\t]*=[ \\t]*)([^;\\r\\n]+)([ \\t]*;.*)$`, 'm');
-  editor.value = code.replace(pattern, `$1${newValStr}$3`);
+  const match = pattern.exec(getCode());
+  if (!match) return;
+  const insert = String(newValStr);
+  if (match[2] === insert) return;
+  const from = match.index + match[1].length;
+  view.dispatch({ changes: { from, to: from + match[2].length, insert } });
 }
 
 export function parseParameters() {
   if (isStlMode) return;
-  const lines = editor.value.split('\n');
+  const lines = getCode().split('\n');
   controlsContainer.innerHTML = '';
   currentParameters = {};
   let detected = 0;
