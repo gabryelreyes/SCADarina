@@ -88,6 +88,17 @@ class RenderTests(unittest.TestCase):
         self.assertEqual([d['line'] for d in diagnostics], [1, 2])
 
 
+    def test_library_problem_is_reported_with_its_file(self):
+        status, headers, _ = render('use <brokenlib/broken.scad>\nbroken_part();\ncube(1);\n')
+        self.assertEqual(status, 200)
+        items = [d for d in json.loads(headers['X-Scad-Diagnostics']) if 'file' in d]
+        self.assertEqual(
+            [(d['file'], d['fileLine'], d['severity'], 'line' in d) for d in items],
+            [('brokenlib/broken.scad', 3, 'warning', False)],
+        )
+        self.assertIn('undefined_size', items[0]['message'])
+
+
 class SaveTests(unittest.TestCase):
     def test_save_create_then_flags(self):
         name = f'save-{uuid.uuid4().hex[:8]}'

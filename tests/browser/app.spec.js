@@ -46,4 +46,12 @@ test('an error gets a marker that clears when its line is edited', async ({ page
   await page.keyboard.press('ArrowUp'); // now on the marked line
   await page.keyboard.type(' ');
   await expect(markers).toHaveCount(0);
+
+  // A problem inside a library file is marked on the line that pulls the library in.
+  page.once('dialog', (dialog) => dialog.accept()); // discard the edits above
+  await openCode(page, 'uses-library.scad', 'cube(1);\nuse <brokenlib/broken.scad>\nbroken_part();\n');
+  await waitForStatus(page, /PREVIEW ONLY/);
+  await expect(page.locator('.cm-lint-marker-warning')).toHaveCount(1);
+  await page.locator('.cm-lint-marker-warning').hover();
+  await expect(page.locator('.cm-tooltip-lint')).toContainText('brokenlib/broken.scad line 3');
 });

@@ -304,11 +304,19 @@ def save_exported_stl():
 
 DIAGNOSTIC_RE = re.compile(r'^(ERROR|WARNING|DEPRECATED):\s*(.*?)(?:,?\s+in file (.*?), line (\d+))?\s*$')
 
-def parse_diagnostics(output, scad_name, limit=15):
-    """Extract OpenSCAD messages that point at a line of the submitted code.
+def library_file_name(file_ref):
+    """Names a file other than the model for the user: its path below the libraries folder."""
+    path = file_ref.replace('\\', '/')
+    if 'libraries/' in path:
+        return path.rsplit('libraries/', 1)[1]
+    return os.path.basename(path)
 
-    Messages about other files (included libraries) are left out: their line
-    numbers do not refer to the code in the editor.
+def parse_diagnostics(output, scad_name, limit=15):
+    """Extract the OpenSCAD messages that name a line.
+
+    A message about the submitted code carries 'line'. A message about another
+    file (an included library) carries 'file' and 'fileLine' instead: its line
+    number does not refer to the code in the editor.
     """
     diagnostics = []
     for raw in output.splitlines():
@@ -316,13 +324,18 @@ def parse_diagnostics(output, scad_name, limit=15):
         if not match:
             continue
         level, message, file_ref, line_no = match.groups()
-        if not line_no or os.path.basename(file_ref or '') not in ('', scad_name):
+        if not line_no:
             continue
-        diagnostics.append({
-            'line': int(line_no),
+        item = {
             'severity': 'error' if level == 'ERROR' else 'warning',
             'message': (message or level)[:200],
-        })
+        }
+        if os.path.basename(file_ref or '') in ('', scad_name):
+            item['line'] = int(line_no)
+        else:
+            item['file'] = library_file_name(file_ref)[:200]
+            item['fileLine'] = int(line_no)
+        diagnostics.append(item)
         if len(diagnostics) >= limit:
             break
     return diagnostics

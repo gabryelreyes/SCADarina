@@ -10,6 +10,7 @@ import {
   lintGutter
 } from 'codemirror';
 import { openscad } from './scad-language.js';
+import { includeLineFor } from './scad-includes.js';
 
 let view = null;
 let toggleCodeBtn = null;
@@ -209,22 +210,31 @@ export function hasUnsavedEdits() {
   return editedByHand && isCodeModified();
 }
 
-// Marks lines reported by OpenSCAD. items: [{ line, severity, message }], line is 1-based.
+// Marks lines reported by OpenSCAD. Each item is { severity, message } with either
+// `line` (1-based, in this code) or `file` and `fileLine` (a problem inside a library
+// file): that one is shown on the include / use line that pulls the library in.
 export function setEditorDiagnostics(items) {
   const doc = view.state.doc;
-  const diagnostics = (items || [])
-    .filter((item) => Number.isInteger(item.line) && item.line >= 1)
-    .map((item) => {
-      const line = doc.line(Math.min(item.line, doc.lines));
-      const indent = line.text.length - line.text.trimStart().length;
-      return {
-        from: line.from + indent,
-        to: line.to,
-        severity: item.severity === 'warning' ? 'warning' : 'error',
-        message: item.message || 'OpenSCAD reported a problem on this line'
-      };
-    })
-    .sort((a, b) => a.from - b.from);
+  const code = doc.toString();
+  const diagnostics = [];
+  (items || []).forEach((item) => {
+    let lineNumber = item.line;
+    let message = item.message || 'OpenSCAD reported a problem on this line';
+    if (item.file) {
+      lineNumber = includeLineFor(code, item.file);
+      message = `${item.file} line ${item.fileLine}: ${message}`;
+    }
+    if (!Number.isInteger(lineNumber) || lineNumber < 1) return;
+    const line = doc.line(Math.min(lineNumber, doc.lines));
+    const indent = line.text.length - line.text.trimStart().length;
+    diagnostics.push({
+      from: line.from + indent,
+      to: line.to,
+      severity: item.severity === 'warning' ? 'warning' : 'error',
+      message
+    });
+  });
+  diagnostics.sort((a, b) => a.from - b.from);
   view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
