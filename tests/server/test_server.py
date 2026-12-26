@@ -1,0 +1,97 @@
+"""Checks of the SCADarina server over HTTP.
+
+Run through tests/run.sh, which starts the container these talk to.
+"""
+import json
+import os
+import subprocess
+import unittest
+import urllib.error
+import urllib.request
+import uuid
+
+BASE_URL = os.environ.get('SCADARINA_URL', 'http://127.0.0.1:5344').rstrip('/')
+CONTAINER = os.environ.get('SCADARINA_CONTAINER', 'scadarina-test')
+
+
+def request(method, path, body=None, headers=None):
+    """Returns (status, headers, body bytes); HTTP errors are returned, not raised."""
+    req = urllib.request.Request(BASE_URL + path, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as res:
+            return res.status, res.headers, res.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.headers, err.read()
+
+
+def post_json(path, obj):
+    return request('POST', path, json.dumps(obj).encode(), {'Content-Type': 'application/json'})
+
+
+def render(code, engine='stable', preview=True):
+    return post_json('/render', {
+        'code': code, 'engine': engine, 'preview': preview, 'client': uuid.uuid4().hex,
+    })
+
+
+def in_container(shell_command):
+    """Runs a shell command inside the app's container and returns what it printed."""
+    return subprocess.run(
+        ['docker', 'exec', CONTAINER, 'sh', '-c', shell_command],
+        check=True, capture_output=True, text=True,
+    ).stdout
+
+
+class PageTests(unittest.TestCase):
+    def test_page_and_editor_bundle_are_served(self):
+        status, _, body = request('GET', '/')
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="editor"', body)
+        status, _, body = request('GET', '/static/js/vendor/codemirror.bundle.js')
+        self.assertEqual(status, 200)
+        self.assertGreater(len(body), 100_000)
+
+
+class RenderTests(unittest.TestCase):
+    def test_small_model_renders_on_both_engines(self):
+        for engine in ('stable', 'nightly'):
+            status, _, body = render('cube(5);\n', engine)
+            self.assertEqual(status, 200, engine)
+            self.assertGreater(len(body), 80, engine)
+
+    def test_broken_model_reports_its_line(self):
+        status, _, body = render('cube(10);\ntranslate([1,2,3]) {\n  sphere(r=5\n}\n')
+        self.assertEqual(status, 500)
+        self.assertEqual(
+            json.loads(body)['diagnostics'][0],
+            {'line': 4, 'severity': 'error', 'message': 'Parser error: syntax error'},
+        )
+
+    def test_warnings_arrive_with_a_successful_render(self):
+        status, headers, _ = render('x = undefinedfn(3);\ncube(y);\ncube(5);\n')
+        self.assertEqual(status, 200)
+        diagnostics = json.loads(headers['X-Scad-Diagnostics'])
+        self.assertEqual([d['line'] for d in diagnostics], [1, 2])
+
+
+class SaveTests(unittest.TestCase):
+    def test_save_create_then_flags(self):
+        name = f'save-{uuid.uuid4().hex[:8]}'
+        self.assertEqual(post_json('/api/models', {'filename': name, 'code': 'a', 'must_exist': True})[0], 404)
+        status, _, body = post_json('/api/models', {'filename': name, 'code': 'a'})
+        self.assertEqual((status, json.loads(body)['path']), (200, f'{name}.scad'))
+        self.assertEqual(post_json('/api/models', {'filename': name, 'code': 'b', 'overwrite': False})[0], 409)
+        self.assertEqual(post_json('/api/models', {'filename': name, 'code': 'c', 'must_exist': True})[0], 200)
+
+    def test_save_into_subfolder(self):
+        status, _, body = post_json('/api/models', {'filename': 'sub/deep', 'code': 'x'})
+        self.assertEqual((status, json.loads(body)['path']), (200, 'sub/deep.scad'))
+
+    def test_parent_path_is_refused(self):
+        status, _, body = post_json('/api/models', {'filename': '../escape.scad', 'code': 'x'})
+        self.assertNotEqual(status, 200)
+        self.assertEqual(json.loads(body)['error'], 'Invalid path')
+
+
+if __name__ == '__main__':
+    unittest.main()
